@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Default (dark) soft-zinc window: avoids a bright flash on launch -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0E0E10</item>
+        <item name="android:colorBackground">#FF0E0E10</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#FFE4E4E7</item>
+        <item name="android:textColorPrimary">#FFEDEDEF</item>
+        <item name="android:textColorSecondary">#FFA2A2AB</item>
+    </style>
+
+    <!-- Optional light (soft off-white) window -->
+    <style name="AppThemeLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF1F1EE</item>
+        <item name="android:colorBackground">#FFF1F1EE</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#FF2F2F2C</item>
+        <item name="android:textColorPrimary">#FF232322</item>
+        <item name="android:textColorSecondary">#FF5E5E59</item>
+    </style>
+</resources>
