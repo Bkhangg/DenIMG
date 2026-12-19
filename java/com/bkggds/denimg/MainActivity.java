@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -14,6 +15,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -21,6 +23,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -79,15 +82,14 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK = 1001;
     private static final int REQ_PERM = 1002;
     private static final int BG_TRANSPARENT = 0;
-    private static final int BG_BLUR = -0x5A5A5B; // sentinel: blurred original photo behind the cut-out subject
     private static final int[] BG_COLORS = {
             BG_TRANSPARENT, 0xFFFFFFFF, 0xFF09090B, 0xFF00C853, 0xFFF472B6
     };
     private static final String[] BG_NAMES_VI = {
-            "Trong suốt", "Trắng", "Đen", "Xanh lá (chroma)", "Hồng", "Làm mờ nền"
+            "Trong suốt", "Trắng", "Đen", "Xanh lá (chroma)", "Hồng"
     };
     private static final String[] BG_NAMES_EN = {
-            "Transparent", "White", "Black", "Green (chroma)", "Pink", "Blurred"
+            "Transparent", "White", "Black", "Green (chroma)", "Pink"
     };
 
     // Soft, easy-on-the-eyes palettes: dark soft-zinc is the default, light is a warm off-white.
@@ -127,12 +129,19 @@ public class MainActivity extends Activity {
     private final List<View> bgDots = new ArrayList<>();
     private LinearLayout modeRow;
     private TextView modeRemove;
+    private TextView modeBlur;
     private TextView modeEnhance;
     private TextView aiLabel;
     private LinearLayout scaleRow;
     private TextView scale2;
     private TextView scale4;
     private TextView scale6;
+    private LinearLayout blurRow;
+    private TextView blurLight;
+    private TextView blurMedium;
+    private TextView blurStrong;
+    private ScanOverlayView scanOverlay;
+    private TextView scanStatus;
     private LinearLayout modelSelect;
     private TextView modelSelectName;
     private TextView modelDesc;
@@ -151,17 +160,21 @@ public class MainActivity extends Activity {
     private String originalMime = "image/jpeg";
     private boolean showingResult = false;
     private boolean resultIsEnhanced = false;
+    private boolean resultIsBlurred = false;
     private boolean busy = false;
     private static final int MODE_REMOVE = 0;
     private static final int MODE_ENHANCE = 1;
+    private static final int MODE_BLUR = 2;
     private static final int ENHANCE_MAX_SIDE = 600;
     private int workMode = MODE_REMOVE;
     private int enhanceScale = 4;
+    private int blurStrength = 1;
     private int pendingRunMode = -1;
     private int bgMode = BG_TRANSPARENT;
-    private Bitmap blurCompositeCache;
-    private Bitmap blurCacheResult;
-    private Bitmap blurCacheOriginal;
+    private Bitmap blurPreviewCache;
+    private Bitmap blurPreviewCutout;
+    private Bitmap blurPreviewOriginal;
+    private int blurPreviewStrength = -1;
     private int pendingAction = 0;
     private Uri lastSavedUri;
     private String modelKey = "auto";
@@ -177,6 +190,14 @@ public class MainActivity extends Activity {
     private TextView pmStage;
     private TextView pmElapsed;
     private long pmStart;
+
+    // inline scanning progress (remove / blur / enhance jobs)
+    private boolean inlineRunning = false;
+    private String inlineTitleVi = "";
+    private String inlineTitleEn = "";
+    private String inlineStageText = "";
+    private int inlineTone = TONE_MUTED;
+
     private Dialog modelDialog;
     private Object backCallback; // android.window.OnBackInvokedCallback on API 33+
 
@@ -186,12 +207,20 @@ public class MainActivity extends Activity {
     private final Runnable pmTicker = new Runnable() {
         @Override
         public void run() {
-            if (progressDialog == null || !progressDialog.isShowing()) return;
             long sec = Math.max(0, (System.currentTimeMillis() - pmStart) / 1000);
-            if (pmElapsed != null) {
+            if (progressDialog != null && progressDialog.isShowing() && pmElapsed != null) {
                 pmElapsed.setText(vi ? ("Đã chờ " + sec + " giây") : ("Waiting " + sec + "s"));
             }
-            main.postDelayed(this, 500);
+            if (inlineRunning) {
+                if (scanStatus != null) {
+                    scanStatus.setText(s(inlineTitleVi, inlineTitleEn) + " • " + inlineStageText + " • " + sec + "s");
+                    scanStatus.setTextColor(inlineTone == TONE_WARNING ? 0xFFF0C36A : Color.WHITE);
+                }
+            }
+            main.removeCallbacks(this);
+            if ((progressDialog != null && progressDialog.isShowing()) || inlineRunning) {
+                main.postDelayed(this, 500);
+            }
         }
     };
 
@@ -579,6 +608,25 @@ public class MainActivity extends Activity {
         rlp.setMargins(0, dp(10), dp(10), 0);
         previewFrame.addView(btnResetZoom, rlp);
 
+        // top-to-bottom scanning animation + compact progress pill while a job runs
+        scanOverlay = new ScanOverlayView(this);
+        scanOverlay.setVisibility(View.GONE);
+        previewFrame.addView(scanOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        scanStatus = tv("", 11.5f, Color.WHITE, true);
+        scanStatus.setGravity(Gravity.CENTER);
+        scanStatus.setMaxLines(2);
+        scanStatus.setEllipsize(TextUtils.TruncateAt.END);
+        scanStatus.setPadding(dp(12), dp(6), dp(12), dp(6));
+        scanStatus.setBackground(gd(0xE609090B, 999));
+        scanStatus.setVisibility(View.GONE);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        slp.setMargins(dp(14), 0, dp(14), dp(12));
+        previewFrame.addView(scanStatus, slp);
+
         // original / result toggle
         toggleRow = new LinearLayout(this);
         toggleRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -627,15 +675,21 @@ public class MainActivity extends Activity {
         modelCard.setPadding(dp(14), dp(14), dp(14), dp(14));
         content.addView(modelCard, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
 
-        // Compact function selector: background removal or AI enhancement, all on the main screen.
+        // Compact function selector: background removal, background blur, or AI enhancement on the main screen.
         modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setBackground(gd(C_MUTED_BG, 10));
         modeRow.setPadding(dp(3), dp(3), dp(3), dp(3));
-        modeRemove = makeSegment(s("Tách nền", "Remove background"));
+        modeRemove = makeSegment(s("Tách nền", "Remove bg"));
+        modeRemove.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         modeRemove.setOnClickListener(v -> setWorkMode(MODE_REMOVE));
         modeRow.addView(modeRemove, new LinearLayout.LayoutParams(0, dp(36), 1f));
-        modeEnhance = makeSegment(s("Nâng cao AI", "AI enhance"));
+        modeBlur = makeSegment(s("Làm mờ nền", "Blur bg"));
+        modeBlur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        modeBlur.setOnClickListener(v -> setWorkMode(MODE_BLUR));
+        modeRow.addView(modeBlur, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        modeEnhance = makeSegment(s("Nâng cao AI", "Enhance"));
+        modeEnhance.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         modeEnhance.setOnClickListener(v -> setWorkMode(MODE_ENHANCE));
         modeRow.addView(modeEnhance, new LinearLayout.LayoutParams(0, dp(36), 1f));
         modelCard.addView(modeRow, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 12));
@@ -691,6 +745,33 @@ public class MainActivity extends Activity {
         scaleRow.addView(scaleSeg, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         modelCard.addView(scaleRow, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
 
+        // blur strength selector for blur-background mode: light / medium / strong
+        blurRow = new LinearLayout(this);
+        blurRow.setOrientation(LinearLayout.HORIZONTAL);
+        blurRow.setGravity(Gravity.CENTER_VERTICAL);
+        blurRow.setVisibility(View.GONE);
+        TextView blurLabel = tv(s("ĐỘ MẠNH LÀM MỜ", "BLUR STRENGTH"), 11, C_MUTED, true);
+        blurLabel.setLetterSpacing(0.08f);
+        blurRow.addView(blurLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout blurSeg = new LinearLayout(this);
+        blurSeg.setOrientation(LinearLayout.HORIZONTAL);
+        blurSeg.setBackground(gd(C_MUTED_BG, 9));
+        blurSeg.setPadding(dp(3), dp(3), dp(3), dp(3));
+        blurLight = makeSegment(s("Nhẹ", "Light"));
+        blurLight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        blurLight.setOnClickListener(v -> setBlurStrength(0));
+        blurSeg.addView(blurLight, new LinearLayout.LayoutParams(dp(58), dp(30)));
+        blurMedium = makeSegment(s("Vừa", "Medium"));
+        blurMedium.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        blurMedium.setOnClickListener(v -> setBlurStrength(1));
+        blurSeg.addView(blurMedium, new LinearLayout.LayoutParams(dp(58), dp(30)));
+        blurStrong = makeSegment(s("Mạnh", "Strong"));
+        blurStrong.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        blurStrong.setOnClickListener(v -> setBlurStrength(2));
+        blurSeg.addView(blurStrong, new LinearLayout.LayoutParams(dp(58), dp(30)));
+        blurRow.addView(blurSeg, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        modelCard.addView(blurRow, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
+
         // ---------- main action buttons ----------
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -732,12 +813,16 @@ public class MainActivity extends Activity {
 
         // ---------- footer ----------
         TextView footer = tv(s(
-                "DenIMG tách nền & làm mờ nền, nâng cao ảnh 2×/4×/6× bằng RealESRGAN x4 v3 / RealESRGAN x4 Plus Anime trên Hugging Face Spaces (cần Internet). Hỗ trợ Android 8–17, cả máy 32-bit.",
-                "DenIMG removes backgrounds, blurs the background, and enhances photos 2×/4×/6× with RealESRGAN x4 v3 / RealESRGAN x4 Plus Anime on Hugging Face Spaces (Internet required). Supports Android 8–17, including 32-bit devices."),
+                "DenIMG tách nền, làm mờ nền (chức năng riêng) và nâng cao ảnh 2×/4×/6× bằng RealESRGAN x4 v3 / RealESRGAN x4 Plus Anime trên Hugging Face Spaces (cần Internet). Hỗ trợ Android 8–17, cả máy 32-bit.",
+                "DenIMG removes backgrounds, blurs backgrounds (its own mode), and enhances photos 2×/4×/6× with RealESRGAN x4 v3 / RealESRGAN x4 Plus Anime on Hugging Face Spaces (Internet required). Supports Android 8–17, including 32-bit devices."),
                 11.5f, C_SUBTLE, false);
         footer.setGravity(Gravity.CENTER);
         footer.setLineSpacing(dp(2), 1f);
         content.addView(footer, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6, 18, 6, 0));
+
+        TextView credit = tv("Build with ❤️ by BKggDs", 12.5f, C_MUTED, true);
+        credit.setGravity(Gravity.CENTER);
+        content.addView(credit, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6, 8, 6, 0));
 
         // ---------- sidebar drawer ----------
         int screenW = getResources().getDisplayMetrics().widthPixels;
@@ -817,31 +902,14 @@ public class MainActivity extends Activity {
         TextView langLabel = tv(s("NGÔN NGỮ", "LANGUAGE"), 11, C_MUTED, true);
         langLabel.setLetterSpacing(0.08f);
         dContent.addView(langLabel, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 12, 8, 6));
-
-        String curLang = L.langPref(this);
-        dContent.addView(makePrefRow(s("Theo hệ thống", "System default"),
-                        s("Theo ngôn ngữ của máy", "Follows your device language"),
-                        "system".equals(curLang), () -> onLanguagePicked("system")));
-        dContent.addView(makePrefRow("English", null, "en".equals(curLang), () -> onLanguagePicked("en")),
-                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 2, 0, 0));
-        dContent.addView(makePrefRow("Tiếng Việt", null, "vi".equals(curLang), () -> onLanguagePicked("vi")),
-                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 2, 0, 0));
+        dContent.addView(makeSelectField(langCurrentLabel(), this::showLanguageDialog),
+                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(46), 8, 0, 8, 8));
 
         TextView themeLabel = tv(s("GIAO DIỆN", "APPEARANCE"), 11, C_MUTED, true);
         themeLabel.setLetterSpacing(0.08f);
         dContent.addView(themeLabel, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 18, 8, 6));
-        String curTheme = L.themePref(this);
-        dContent.addView(makePrefRow(s("Tối (dịu mắt)", "Dark (easy on the eyes)"),
-                s("Nền xám tối dịu, mặc định", "Soft dark zinc, default"),
-                "dark".equals(curTheme), () -> onThemePicked("dark")));
-        dContent.addView(makePrefRow(s("Sáng (dịu mắt)", "Light (soft)"),
-                s("Nền trắng ngà, không chói", "Warm off-white, low glare"),
-                "light".equals(curTheme), () -> onThemePicked("light")),
-                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 2, 0, 0));
-        dContent.addView(makePrefRow(s("Theo hệ thống", "System default"),
-                s("Đổi theo chế độ sáng/tối của máy", "Follows the device light/dark mode"),
-                "system".equals(curTheme), () -> onThemePicked("system")),
-                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0,2, 0, 0));
+        dContent.addView(makeSelectField(themeCurrentLabel(), this::showThemeDialog),
+                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(46), 8, 0, 8, 8));
 
         View dDivider2 = new View(this);
         dDivider2.setBackgroundColor(C_BORDER);
@@ -851,13 +919,16 @@ public class MainActivity extends Activity {
         aboutLabel.setLetterSpacing(0.08f);
         dContent.addView(aboutLabel, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 8, 6));
         TextView about = tv(s(
-                "DenIMG tách nền (kèm nền làm mờ), nâng cao ảnh 2×/4×/6× bằng 2 model RealESRGAN x4 v3 / RealESRGAN x4 Plus Anime trên Hugging Face Spaces miễn phí (cần Internet). Hỗ trợ Android 8–17, cả thiết bị 32-bit.",
-                "DenIMG removes backgrounds (with a blurred-background option) and enhances photos 2×/4×/6× with 2 RealESRGAN models, x4 v3 and x4 Plus Anime, on free public Hugging Face Spaces (Internet required). Supports Android 8–17, including 32-bit devices."),
+                "DenIMG tách nền, làm mờ nền (chức năng riêng) và nâng cao ảnh 2×/4×/6× bằng 2 model RealESRGAN x4 v3 / RealESRGAN x4 Plus Anime trên Hugging Face Spaces miễn phí (cần Internet). Hỗ trợ Android 8–17, cả thiết bị 32-bit.",
+                "DenIMG removes backgrounds, blurs backgrounds (its own mode), and enhances photos 2×/4×/6× with 2 RealESRGAN models, x4 v3 and x4 Plus Anime, on free public Hugging Face Spaces (Internet required). Supports Android 8–17, including 32-bit devices."),
                 12, C_MUTED, false);
         about.setLineSpacing(dp(2), 1f);
         dContent.addView(about, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 8, 0));
-        TextView ver = tv(s("Phiên bản 1.8.0", "Version 1.8.0"), 11.5f, C_SUBTLE, false);
+        TextView ver = tv(s("Phiên bản 1.9.0", "Version 1.9.0"), 11.5f, C_SUBTLE, false);
         dContent.addView(ver, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 12, 8, 0));
+        TextView dCredit = tv("Build with ❤️ by BKggDs", 11.5f, C_SUBTLE, true);
+        dCredit.setGravity(Gravity.CENTER);
+        dContent.addView(dCredit, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 14, 8, 0));
 
         rootView.addView(dl, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -872,6 +943,7 @@ public class MainActivity extends Activity {
         restoreModelChoice();
         restoreEnhanceChoice();
         restoreEnhanceScale();
+        restoreBlurStrength();
         restoreWorkMode();
         renderBgDots();
         if (bgCaption != null) bgCaption.setText(bgName(bgIndex()));
@@ -915,32 +987,152 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private LinearLayout makePrefRow(String label, String sub, boolean selected, Runnable onClick) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setBackground(ripple(C_RIPPLE_SOFT, gd(selected ? C_MUTED_BG : 0x00000000, 8), 8));
-        row.setClickable(true);
-        row.setFocusable(true);
+    /** Easy-to-tap select box: current value on the left, chevron on the right. */
+    private LinearLayout makeSelectField(String value, Runnable onClick) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(12), 0, dp(10), 0);
+        box.setBackground(ripple(C_RIPPLE_SOFT, gdStroke(C_CARD, C_BORDER, 8, 1), 8));
+        box.setClickable(true);
+        box.setFocusable(true);
+        TextView val = tv(value, 14, C_FG, true);
+        val.setSingleLine(true);
+        val.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(iconView(R.drawable.ic_chevron_down, 18, C_MUTED), lp(dp(18), dp(18)));
+        box.setOnClickListener(v -> onClick.run());
+        return box;
+    }
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(tv(label, 14, C_FG, selected));
-        if (sub != null) {
-            TextView st = tv(sub, 12, C_MUTED, false);
-            st.setPadding(0, dp(2), 0, 0);
-            texts.addView(st);
+    private String langCurrentLabel() {
+        String code = L.langPref(this);
+        if ("vi".equals(code)) return "Tiếng Việt";
+        if ("en".equals(code)) return "English";
+        return s("Theo hệ thống", "System default");
+    }
+
+    private String themeCurrentLabel() {
+        String code = L.themePref(this);
+        if ("dark".equals(code)) return s("Tối (dịu mắt)", "Dark (soft)");
+        if ("light".equals(code)) return s("Sáng (dịu mắt)", "Light (soft)");
+        return s("Theo hệ thống", "System default");
+    }
+
+    private interface ChoiceCallback {
+        void onPick(String code);
+    }
+
+    private void showLanguageDialog() {
+        if (busy || (modelDialog != null && modelDialog.isShowing())) return;
+        vi = L.isVi(this);
+        showChoiceDialog(s("Chọn ngôn ngữ", "Choose language"),
+                new String[]{s("Theo hệ thống", "System default"), "English", "Tiếng Việt"},
+                new String[]{
+                        s("Theo ngôn ngữ của máy", "Follows your device language"),
+                        s("Giao diện tiếng Anh", "English interface"),
+                        s("Giao diện tiếng Việt", "Vietnamese interface")},
+                new String[]{"system", "en", "vi"},
+                L.langPref(this), this::onLanguagePicked);
+    }
+
+    private void showThemeDialog() {
+        if (busy || (modelDialog != null && modelDialog.isShowing())) return;
+        vi = L.isVi(this);
+        showChoiceDialog(s("Chọn giao diện", "Choose appearance"),
+                new String[]{
+                        s("Tối (dịu mắt)", "Dark (easy on the eyes)"),
+                        s("Sáng (dịu mắt)", "Light (soft)"),
+                        s("Theo hệ thống", "System default")},
+                new String[]{
+                        s("Nền xám tối dịu, mặc định", "Soft dark zinc, default"),
+                        s("Nền trắng ngà, không chói", "Warm off-white, low glare"),
+                        s("Đổi theo chế độ sáng/tối của máy", "Follows the device light/dark mode")},
+                new String[]{"dark", "light", "system"},
+                L.themePref(this), this::onThemePicked);
+    }
+
+    private void showChoiceDialog(String title, final String[] labels, final String[] subs,
+                                  final String[] codes, String selectedCode, final ChoiceCallback cb) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCancelable(true);
+        modelDialog = d;
+
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(6), dp(6), dp(6), dp(6));
+        wrap.setBackgroundColor(Color.TRANSPARENT);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(gdStroke(C_CARD, C_BORDER, 14, 1));
+        card.setElevation(dp(12));
+        card.setPadding(dp(8), dp(8), dp(8), dp(10));
+        wrap.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(10), dp(6), dp(2), dp(6));
+        header.addView(tv(title, 16, C_FG, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageView close = iconView(R.drawable.ic_x, 18, C_MUTED);
+        close.setPadding(dp(9), dp(9), dp(9), dp(9));
+        close.setBackground(ripple(C_RIPPLE, gd(0x00000000, 8), 8));
+        close.setClickable(true);
+        close.setFocusable(true);
+        close.setContentDescription(s("Đóng", "Close"));
+        close.setOnClickListener(v -> d.dismiss());
+        header.addView(close, lp(dp(36), dp(36)));
+        card.addView(header, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        for (int i = 0; i < codes.length; i++) {
+            final String code = codes[i];
+            boolean sel = code.equals(selectedCode);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setBackground(ripple(C_RIPPLE_SOFT, gd(sel ? C_MUTED_BG : 0x00000000, 8), 8));
+            row.setClickable(true);
+            row.setFocusable(true);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.addView(tv(labels[i], 14, C_FG, sel));
+            if (subs != null && i < subs.length && subs[i] != null) {
+                TextView st = tv(subs[i], 12, C_MUTED, false);
+                st.setPadding(0, dp(2), 0, 0);
+                texts.addView(st);
+            }
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView check = iconView(R.drawable.ic_check, 18, C_FG);
+            check.setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            LinearLayout.LayoutParams clp = lp(dp(18), dp(18));
+            clp.setMarginStart(dp(10));
+            row.addView(check, clp);
+
+            row.setOnClickListener(v -> {
+                d.dismiss();
+                cb.onPick(code);
+            });
+            card.addView(row, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, i == 0 ? 4 : 2, 0, 0));
         }
-        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        ImageView check = iconView(R.drawable.ic_check, 18, C_FG);
-        check.setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
-        LinearLayout.LayoutParams clp = lp(dp(18), dp(18));
-        clp.setMarginStart(dp(8));
-        row.addView(check, clp);
-        row.setOnClickListener(v -> onClick.run());
-        return row;
+        d.setContentView(wrap);
+        d.setOnDismissListener(di -> {
+            if (modelDialog == d) modelDialog = null;
+        });
+        Window w = d.getWindow();
+        if (w != null) w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        d.show();
+        if (w != null) {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            w.setLayout(Math.min(dp(380), screenW - dp(24)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     // ------------------------------------------------------------------ drawer
@@ -1055,16 +1247,17 @@ public class MainActivity extends Activity {
 
     private void restoreWorkMode() {
         int m = getSharedPreferences("denimg", MODE_PRIVATE).getInt("workMode", MODE_REMOVE);
-        workMode = (m == MODE_ENHANCE) ? MODE_ENHANCE : MODE_REMOVE;
+        workMode = (m == MODE_ENHANCE) ? MODE_ENHANCE : (m == MODE_BLUR ? MODE_BLUR : MODE_REMOVE);
     }
 
     private void setWorkMode(int m) {
-        if (busy || (m != MODE_REMOVE && m != MODE_ENHANCE)) return;
+        if (busy || (m != MODE_REMOVE && m != MODE_BLUR && m != MODE_ENHANCE)) return;
         if (workMode == m) return;
         workMode = m;
         pendingRunMode = -1;
         getSharedPreferences("denimg", MODE_PRIVATE).edit().putInt("workMode", m).apply();
         updateWorkModeUi();
+        refreshPreview();
     }
 
     private void restoreEnhanceChoice() {
@@ -1107,30 +1300,61 @@ public class MainActivity extends Activity {
         styleOneSegment(scale6, enhanceScale == 6);
     }
 
+    private void restoreBlurStrength() {
+        int s = getSharedPreferences("denimg", MODE_PRIVATE).getInt("blurStrength", 1);
+        blurStrength = (s == 0 || s == 1 || s == 2) ? s : 1;
+        styleBlurSegments();
+    }
+
+    private void setBlurStrength(int s) {
+        if (busy || (s != 0 && s != 1 && s != 2)) return;
+        if (blurStrength == s) return;
+        blurStrength = s;
+        getSharedPreferences("denimg", MODE_PRIVATE).edit().putInt("blurStrength", s).apply();
+        styleBlurSegments();
+        refreshPreview();
+    }
+
+    private void styleBlurSegments() {
+        styleOneSegment(blurLight, blurStrength == 0);
+        styleOneSegment(blurMedium, blurStrength == 1);
+        styleOneSegment(blurStrong, blurStrength == 2);
+    }
+
     private void updateWorkModeUi() {
         if (modeRemove != null) {
-            boolean remove = workMode == MODE_REMOVE;
-            styleOneSegment(modeRemove, remove);
-            styleOneSegment(modeEnhance, !remove);
+            styleOneSegment(modeRemove, workMode == MODE_REMOVE);
+            styleOneSegment(modeBlur, workMode == MODE_BLUR);
+            styleOneSegment(modeEnhance, workMode == MODE_ENHANCE);
         }
         if (scaleRow != null) scaleRow.setVisibility(workMode == MODE_ENHANCE ? View.VISIBLE : View.GONE);
+        if (blurRow != null) blurRow.setVisibility(workMode == MODE_BLUR ? View.VISIBLE : View.GONE);
         styleScaleSegments();
+        styleBlurSegments();
         updateModelLabels();
         updatePrimaryButton();
+        updateButtons();
     }
 
     private void updatePrimaryButton() {
         if (btnRemove == null) return;
-        boolean enhance = workMode == MODE_ENHANCE;
         View icon = btnRemove.getChildCount() > 0 ? btnRemove.getChildAt(0) : null;
         if (icon instanceof ImageView) {
-            ((ImageView) icon).setImageResource(enhance ? R.drawable.ic_cpu : R.drawable.ic_sparkles);
+            int iconRes = workMode == MODE_ENHANCE ? R.drawable.ic_cpu
+                    : (workMode == MODE_BLUR ? R.drawable.ic_sliders : R.drawable.ic_sparkles);
+            ((ImageView) icon).setImageResource(iconRes);
         }
         View label = btnRemove.getChildCount() > 1 ? btnRemove.getChildAt(1) : null;
         if (label instanceof TextView) {
-            ((TextView) label).setText(enhance
-                    ? s("Nâng cao AI " + enhanceScale + "×", "Enhance " + enhanceScale + "×")
-                    : s("Tách nền", "Remove background"));
+            String text;
+            if (workMode == MODE_ENHANCE) {
+                text = s("Nâng cao AI " + enhanceScale + "×", "Enhance " + enhanceScale + "×");
+            } else if (workMode == MODE_BLUR) {
+                text = s("Làm mờ nền", "Blur background");
+            } else {
+                text = s("Tách nền", "Remove background");
+            }
+            ((TextView) label).setText(text);
         }
     }
 
@@ -1143,6 +1367,8 @@ public class MainActivity extends Activity {
         }
         if (workMode == MODE_ENHANCE) {
             startEnhanceSelected();
+        } else if (workMode == MODE_BLUR) {
+            startBlurSelected();
         } else {
             startRemove();
         }
@@ -1357,11 +1583,11 @@ public class MainActivity extends Activity {
     }
 
     private int bgCount() {
-        return BG_COLORS.length + 1;
+        return BG_COLORS.length;
     }
 
     private int bgValue(int idx) {
-        return (idx >= 0 && idx < BG_COLORS.length) ? BG_COLORS[idx] : BG_BLUR;
+        return (idx >= 0 && idx < BG_COLORS.length) ? BG_COLORS[idx] : BG_TRANSPARENT;
     }
 
     private int bgIndex() {
@@ -1398,12 +1624,6 @@ public class MainActivity extends Activity {
             if (value == BG_TRANSPARENT) {
                 dot.setBackground(new CheckerDrawable(dp(5), size / 2f, false, dp(sel ? 2.5f : 1.2f),
                         sel ? C_FG : unselStroke, C_CHECKER, C_CHECKER_ALT));
-            } else if (value == BG_BLUR) {
-                GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                        new int[]{0xFF7FA8F5, 0xFFB9A6F2, 0xFFF0A9D2});
-                g.setShape(GradientDrawable.OVAL);
-                g.setStroke(dp(sel ? 2.5f : 1.2f), sel ? C_FG : unselStroke);
-                dot.setBackground(g);
             } else {
                 GradientDrawable g = new GradientDrawable();
                 g.setShape(GradientDrawable.OVAL);
@@ -1444,16 +1664,19 @@ public class MainActivity extends Activity {
         if (previewImage == null) return;
         boolean resultShown = showingResult && resultBitmap != null;
         Bitmap base = resultShown ? resultBitmap : originalBitmap;
-        boolean blurBg = resultShown && !resultIsEnhanced && bgMode == BG_BLUR;
         Bitmap shown = base;
-        if (blurBg && base != null) {
-            Bitmap comp = getBlurComposite();
+        if (resultShown && resultIsBlurred && originalBitmap != null) {
+            Bitmap comp = getBlurPreviewComposite();
             if (comp != null) shown = comp;
         }
         previewImage.setImageBitmap(shown);
         if (placeholderBox != null) placeholderBox.setVisibility(base == null ? View.VISIBLE : View.GONE);
         if (overlayLabel != null) {
-            overlayLabel.setText(resultIsEnhanced ? s("Đã nâng cao", "Enhanced") : s("Kết quả", "Result"));
+            String ov;
+            if (resultIsEnhanced) ov = s("Đã nâng cao", "Enhanced");
+            else if (resultIsBlurred) ov = s("Làm mờ nền", "Blurred");
+            else ov = s("Kết quả", "Result");
+            overlayLabel.setText(ov);
             overlayLabel.setVisibility(resultShown ? View.VISIBLE : View.GONE);
         }
         if (zoomHint != null) zoomHint.setVisibility(base == null ? View.GONE : View.VISIBLE);
@@ -1462,8 +1685,8 @@ public class MainActivity extends Activity {
         if (btnResetZoom != null) btnResetZoom.setVisibility(base == null ? View.GONE : View.VISIBLE);
 
         if (previewFrame != null) {
-            boolean neutral = base == null || !resultShown || resultIsEnhanced
-                    || bgMode == BG_TRANSPARENT || bgMode == BG_BLUR;
+            boolean neutral = base == null || !resultShown || resultIsEnhanced || resultIsBlurred
+                    || bgMode == BG_TRANSPARENT;
             if (neutral) {
                 previewFrame.setBackground(new CheckerDrawable(dp(16), dp(8), true, dp(1), C_BORDER, C_CHECKER, C_CHECKER_ALT));
             } else {
@@ -1473,45 +1696,44 @@ public class MainActivity extends Activity {
         previewImage.setAlpha(1f);
     }
 
-    // ------------------------------------------------------------------ blurred background
+    // ------------------------------------------------------------------ blurred background (blur mode)
 
-    private void recycleBlurCache() {
-        if (blurCompositeCache != null && !blurCompositeCache.isRecycled()) blurCompositeCache.recycle();
-        blurCompositeCache = null;
-        blurCacheResult = null;
-        blurCacheOriginal = null;
+    private void recycleBlurPreviewCache() {
+        if (blurPreviewCache != null && !blurPreviewCache.isRecycled()) blurPreviewCache.recycle();
+        blurPreviewCache = null;
+        blurPreviewCutout = null;
+        blurPreviewOriginal = null;
+        blurPreviewStrength = -1;
     }
 
-    /** Draws a soft, dimmed, cover-cropped blur of the original photo as the backdrop for a cut-out. */
-    private void drawBlurredBackdrop(Canvas c, int w, int h) {
-        Bitmap src = originalBitmap != null ? originalBitmap : resultBitmap;
-        if (src == null || w <= 0 || h <= 0) return;
+    /** Draws a soft, dimmed, cover-cropped blur of the photo across the whole canvas. */
+    private void drawBlurredPhoto(Canvas c, int w, int h, Bitmap src, int strength, int dimColor) {
+        if (src == null || src.isRecycled() || w <= 0 || h <= 0) return;
+        Bitmap tiny = null;
         Bitmap mid = null;
         try {
-            Bitmap tiny = blurThumb(src, 28);
+            int longSide = strength == 0 ? 64 : (strength == 1 ? 32 : 16);
+            tiny = blurThumb(src, longSide);
             if (tiny == null) return;
-            try {
-                float sw = tiny.getWidth(), sh = tiny.getHeight();
-                float scale = Math.max(w / sw, h / sh);
-                float dw = sw * scale, dh = sh * scale;
-                float left = (w - dw) / 2f, top = (h - dh) / 2f;
-                int midW = Math.max(2, Math.round(dw / 4f));
-                int midH = Math.max(2, Math.round(dh / 4f));
-                mid = Bitmap.createScaledBitmap(tiny, midW, midH, true);
-                Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-                p.setFilterBitmap(true);
-                c.drawBitmap(mid, new Rect(0, 0, mid.getWidth(), mid.getHeight()),
-                        new RectF(left, top, left + dw, top + dh), p);
-            } finally {
-                if (tiny != null && !tiny.isRecycled()) tiny.recycle();
-            }
-            // slight darkening so the sharp subject in front stands out
-            c.drawColor(0x33000000);
+            float sw = tiny.getWidth(), sh = tiny.getHeight();
+            float scale = Math.max(w / sw, h / sh);
+            float dw = sw * scale, dh = sh * scale;
+            float left = (w - dw) / 2f, top = (h - dh) / 2f;
+            int midW = Math.max(2, Math.round(dw / 3f));
+            int midH = Math.max(2, Math.round(dh / 3f));
+            mid = Bitmap.createScaledBitmap(tiny, midW, midH, true);
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+            p.setFilterBitmap(true);
+            c.drawBitmap(mid, new Rect(0, 0, mid.getWidth(), mid.getHeight()),
+                    new RectF(left, top, left + dw, top + dh), p);
+            // subtle darkening so the sharp subject in front stands out
+            c.drawColor(dimColor);
         } catch (OutOfMemoryError oom) {
             c.drawColor(0xFF24242A);
         } catch (Exception ignored) {
             c.drawColor(0xFF24242A);
         } finally {
+            if (tiny != null && !tiny.isRecycled()) tiny.recycle();
             if (mid != null && !mid.isRecycled()) mid.recycle();
         }
     }
@@ -1579,13 +1801,15 @@ public class MainActivity extends Activity {
     }
 
     /** Cached preview composite of the cut-out over a blurred copy of the original photo (max side 1600px). */
-    private Bitmap getBlurComposite() {
-        if (resultBitmap == null || originalBitmap == null) return null;
-        if (blurCompositeCache != null && !blurCompositeCache.isRecycled()
-                && blurCacheResult == resultBitmap && blurCacheOriginal == originalBitmap) {
-            return blurCompositeCache;
+    private Bitmap getBlurPreviewComposite() {
+        if (resultBitmap == null || originalBitmap == null
+                || resultBitmap.isRecycled() || originalBitmap.isRecycled()) return null;
+        if (blurPreviewCache != null && !blurPreviewCache.isRecycled()
+                && blurPreviewCutout == resultBitmap && blurPreviewOriginal == originalBitmap
+                && blurPreviewStrength == blurStrength) {
+            return blurPreviewCache;
         }
-        recycleBlurCache();
+        recycleBlurPreviewCache();
         try {
             int w = resultBitmap.getWidth(), h = resultBitmap.getHeight();
             float sc = Math.min(1f, 1600f / Math.max(w, h));
@@ -1593,15 +1817,16 @@ public class MainActivity extends Activity {
             int ch = sc < 1f ? Math.max(1, Math.round(h * sc)) : h;
             Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(out);
-            drawBlurredBackdrop(c, cw, ch);
+            drawBlurredPhoto(c, cw, ch, originalBitmap, blurStrength, 0x22000000);
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
             c.drawBitmap(resultBitmap, new Rect(0, 0, w, h), new RectF(0, 0, cw, ch), p);
-            blurCompositeCache = out;
-            blurCacheResult = resultBitmap;
-            blurCacheOriginal = originalBitmap;
+            blurPreviewCache = out;
+            blurPreviewCutout = resultBitmap;
+            blurPreviewOriginal = originalBitmap;
+            blurPreviewStrength = blurStrength;
             return out;
         } catch (OutOfMemoryError oom) {
-            recycleBlurCache();
+            recycleBlurPreviewCache();
             return null;
         }
     }
@@ -1625,10 +1850,14 @@ public class MainActivity extends Activity {
         setEnabledLook(modelSelect, !busy);
         if (modeRow != null) modeRow.setAlpha(busy ? 0.42f : 1f);
         if (scaleRow != null) scaleRow.setAlpha(busy ? 0.42f : 1f);
+        if (blurRow != null) blurRow.setAlpha(busy ? 0.42f : 1f);
         if (btnMenu != null) btnMenu.setAlpha(busy ? 0.4f : 1f);
         if (resultButtons != null) resultButtons.setVisibility(hasResult ? View.VISIBLE : View.GONE);
         if (toggleRow != null) toggleRow.setVisibility(hasResult ? View.VISIBLE : View.GONE);
-        if (bgRow != null) bgRow.setVisibility(resultIsEnhanced ? View.GONE : View.VISIBLE);
+        if (bgRow != null) {
+            boolean hideBg = resultIsEnhanced || resultIsBlurred || workMode == MODE_BLUR;
+            bgRow.setVisibility(hideBg ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void setEnabledLook(View v, boolean enabled) {
@@ -1709,10 +1938,51 @@ public class MainActivity extends Activity {
         main.postDelayed(pmTicker, 500);
     }
 
+    /** Inline scanning animation over the preview with a compact progress pill (no blocking dialog). */
+    private void startInlineProgress(String titleVi, String titleEn) {
+        hideProgressModal();
+        vi = L.isVi(this);
+        inlineRunning = true;
+        inlineTitleVi = titleVi;
+        inlineTitleEn = titleEn;
+        inlineStageText = s("Đang chuẩn bị…", "Getting ready…");
+        inlineTone = TONE_MUTED;
+        pmStart = System.currentTimeMillis();
+        if (scanOverlay != null) scanOverlay.setScanning(true);
+        if (scanStatus != null) {
+            scanStatus.setVisibility(View.VISIBLE);
+            scanStatus.setText(s(titleVi, titleEn) + " • " + inlineStageText + " • 0s");
+            scanStatus.setTextColor(Color.WHITE);
+        }
+        main.removeCallbacks(pmTicker);
+        main.postDelayed(pmTicker, 500);
+    }
+
+    private void stopInlineProgress() {
+        if (!inlineRunning) return;
+        inlineRunning = false;
+        if (scanOverlay != null) scanOverlay.setScanning(false);
+        if (scanStatus != null) {
+            scanStatus.setVisibility(View.GONE);
+            scanStatus.setText("");
+        }
+        main.removeCallbacks(pmTicker);
+    }
+
     private void updateProgress(String stageText, int tone) {
-        if (pmStage == null) return;
-        pmStage.setText(stageText);
-        pmStage.setTextColor(colorForTone(tone));
+        if (pmStage != null) {
+            pmStage.setText(stageText);
+            pmStage.setTextColor(colorForTone(tone));
+        }
+        if (inlineRunning) {
+            inlineStageText = stageText;
+            inlineTone = tone;
+            if (scanStatus != null) {
+                long sec = Math.max(0, (System.currentTimeMillis() - pmStart) / 1000);
+                scanStatus.setText(s(inlineTitleVi, inlineTitleEn) + " • " + inlineStageText + " • " + sec + "s");
+                scanStatus.setTextColor(tone == TONE_WARNING ? 0xFFF0C36A : Color.WHITE);
+            }
+        }
     }
 
     private void hideProgressModal() {
@@ -1728,6 +1998,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
+        stopInlineProgress();
     }
 
     // ------------------------------------------------------------------ busy + stage
@@ -1742,13 +2013,17 @@ public class MainActivity extends Activity {
         updateButtons();
     }
 
-    private void onStageFromWorker(int s) {
+    private void onStageFromWorker(int s, boolean blur) {
         main.post(() -> {
             if (!busy) return;
             if (s == GradioClient.STAGE_UPLOAD) {
                 updateProgress(s("Đang tải ảnh lên máy chủ AI…", "Uploading the image to the AI server…"), TONE_MUTED);
             } else if (s == GradioClient.STAGE_AI) {
-                updateProgress(s("AI đang tách nền…", "The AI is removing the background…"), TONE_MUTED);
+                if (blur) {
+                    updateProgress(s("AI đang tách chủ thể khỏi nền…", "The AI is separating the subject from the background…"), TONE_MUTED);
+                } else {
+                    updateProgress(s("AI đang tách nền…", "The AI is removing the background…"), TONE_MUTED);
+                }
             } else {
                 updateProgress(s("Đang tải ảnh kết quả…", "Downloading the result image…"), TONE_MUTED);
             }
@@ -1850,12 +2125,13 @@ public class MainActivity extends Activity {
                     originalBytes = p.bytes;
                     originalName = p.name;
                     originalMime = p.mime;
-                    recycleBlurCache();
+                    recycleBlurPreviewCache();
                     if (resultBitmap != null && resultBitmap != originalBitmap) {
                         resultBitmap.recycle();
                     }
                     resultBitmap = null;
                     resultIsEnhanced = false;
+                    resultIsBlurred = false;
                     showingResult = false;
                     lastSavedUri = null;
                     refreshPreview();
@@ -1864,6 +2140,10 @@ public class MainActivity extends Activity {
                     pendingRunMode = -1;
                     if (auto == MODE_ENHANCE) {
                         startEnhanceSelected();
+                        return;
+                    }
+                    if (auto == MODE_BLUR) {
+                        startBlurSelected();
                         return;
                     }
                     if (auto == MODE_REMOVE) {
@@ -2028,7 +2308,10 @@ public class MainActivity extends Activity {
         final Models.Model chosen = selectedModel();
         final long t0 = System.currentTimeMillis();
         setBusy(true);
-        showProgressModal(s("Đang tách nền", "Removing background"));
+        showingResult = false;
+        styleSegments();
+        refreshPreview();
+        startInlineProgress("Đang tách nền", "Removing background");
         updateProgress(s("Đang chuẩn bị…", "Getting ready…"), TONE_MUTED);
         runBg(() -> {
             try {
@@ -2036,7 +2319,7 @@ public class MainActivity extends Activity {
                 byte[] out;
                 try {
                     out = GradioClient.removeBackground(chosen, originalBytes, originalName, originalMime,
-                            vi, (s, elapsed) -> onStageFromWorker(s));
+                            vi, (s, elapsed) -> onStageFromWorker(s, false));
                 } catch (GradioClient.QuotaException qe) {
                     Models.Model fb = Models.fallbackFor(chosen);
                     if (fb == null) throw qe;
@@ -2049,7 +2332,7 @@ public class MainActivity extends Activity {
                         updateProgress(s(fallbackVi, fallbackEn), TONE_WARNING);
                     });
                     out = GradioClient.removeBackground(fb, originalBytes, originalName, originalMime,
-                            vi, (s, elapsed) -> onStageFromWorker(s));
+                            vi, (s, elapsed) -> onStageFromWorker(s, false));
                 }
                 long dur = System.currentTimeMillis() - t0;
                 Bitmap bmp = BitmapFactory.decodeByteArray(out, 0, out.length);
@@ -2094,10 +2377,11 @@ public class MainActivity extends Activity {
     private void onResult(Bitmap bmp, Models.Model model, long durMs, int[] stats, boolean fellBack) {
         hideProgressModal();
         setBusy(false);
-        recycleBlurCache();
+        recycleBlurPreviewCache();
         if (resultBitmap != null && resultBitmap != originalBitmap) resultBitmap.recycle();
         resultBitmap = bmp;
         resultIsEnhanced = false;
+        resultIsBlurred = false;
         showingResult = true;
         lastSavedUri = null;
         styleSegments();
@@ -2122,6 +2406,101 @@ public class MainActivity extends Activity {
             String fbEn = fellBack ? " (GPU quota was used up, so it switched to this model)" : "";
             setStatus("Xong sau " + secs + "s với " + model.name(true) + fbVi + ". Chạm “Lưu PNG” để lưu ảnh.",
                     "Done in " + secs + "s with " + model.name(false) + fbEn + ". Tap “Save PNG” to save the image.",
+                    TONE_SUCCESS);
+        }
+    }
+
+    // ------------------------------------------------------------------ blur background (separate mode)
+
+    private void startBlurSelected() {
+        if (busy || originalBytes == null) return;
+        vi = L.isVi(this);
+        fallbackVi = null;
+        fallbackEn = null;
+        final Models.Model chosen = selectedModel();
+        final long t0 = System.currentTimeMillis();
+        setBusy(true);
+        showingResult = false;
+        styleSegments();
+        refreshPreview();
+        startInlineProgress("Đang làm mờ nền", "Blurring background");
+        updateProgress(s("Đang chuẩn bị…", "Getting ready…"), TONE_MUTED);
+        runBg(() -> {
+            try {
+                Models.Model used = chosen;
+                byte[] out;
+                try {
+                    out = GradioClient.removeBackground(chosen, originalBytes, originalName, originalMime,
+                            vi, (s, elapsed) -> onStageFromWorker(s, true));
+                } catch (GradioClient.QuotaException qe) {
+                    Models.Model fb = Models.fallbackFor(chosen);
+                    if (fb == null) throw qe;
+                    used = fb;
+                    final Models.Model fbFinal = fb;
+                    main.post(() -> {
+                        if (!busy) return;
+                        fallbackVi = "GPU miễn phí đang hết hạn mức — tự động chuyển sang " + fbFinal.name(true) + "…";
+                        fallbackEn = "Free GPU quota is used up — automatically switching to " + fbFinal.name(false) + "…";
+                        updateProgress(s(fallbackVi, fallbackEn), TONE_WARNING);
+                    });
+                    out = GradioClient.removeBackground(fb, originalBytes, originalName, originalMime,
+                            vi, (s, elapsed) -> onStageFromWorker(s, true));
+                }
+                long dur = System.currentTimeMillis() - t0;
+                Bitmap bmp = BitmapFactory.decodeByteArray(out, 0, out.length);
+                if (bmp == null) {
+                    throw new IOException(vi ? "Không đọc được ảnh kết quả từ model."
+                            : "Could not read the result image from the model.");
+                }
+                int[] stats = alphaStats(bmp);
+                final Models.Model usedFinal = used;
+                final boolean fellBack = used != chosen;
+                main.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    onBlurResult(bmp, usedFinal, dur, stats, fellBack);
+                });
+            } catch (Exception e) {
+                final String msg = (e.getMessage() == null || e.getMessage().trim().isEmpty())
+                        ? s("Có lỗi không xác định. Hãy thử lại.", "An unknown error occurred. Please try again.")
+                        : e.getMessage();
+                main.post(() -> onError(msg));
+            }
+        });
+    }
+
+    private void onBlurResult(Bitmap cutout, Models.Model model, long durMs, int[] stats, boolean fellBack) {
+        hideProgressModal();
+        setBusy(false);
+        recycleBlurPreviewCache();
+        if (resultBitmap != null && resultBitmap != originalBitmap) resultBitmap.recycle();
+        resultBitmap = cutout;
+        resultIsEnhanced = false;
+        resultIsBlurred = true;
+        showingResult = true;
+        lastSavedUri = null;
+        styleSegments();
+        refreshPreview();
+        updateButtons();
+
+        String secs = String.format(Locale.US, "%.1f", durMs / 1000.0);
+        if (secs.endsWith(".0")) secs = secs.substring(0, secs.length() - 2);
+        if (stats[1] == 1) {
+            setStatus("Model không tìm thấy chủ thể trong ảnh này (không có gì để làm mờ). "
+                            + "Hãy thử model khác, ví dụ “Tự động – BiRefNet V2”.",
+                    "The model found no subject in this image (nothing to blur). "
+                            + "Try another model, e.g. “Auto – BiRefNet V2”.",
+                    TONE_WARNING);
+        } else if (stats[0] == 0) {
+            setStatus("Đã xử lý trong " + secs + "s nhưng model không tách được chủ thể khỏi nền. "
+                            + "Hãy thử model khác.",
+                    "Finished in " + secs + "s but the model could not separate the subject from the background. "
+                            + "Try another model.",
+                    TONE_WARNING);
+        } else {
+            String fbVi = fellBack ? " (GPU hết hạn mức nên đã tự chuyển sang model này)" : "";
+            String fbEn = fellBack ? " (GPU quota was used up, so it switched to this model)" : "";
+            setStatus("Đã làm mờ nền sau " + secs + "s với " + model.name(true) + fbVi + ". Chạm “Lưu PNG” để lưu ảnh.",
+                    "Background blurred in " + secs + "s with " + model.name(false) + fbEn + ". Tap “Save PNG” to save the image.",
                     TONE_SUCCESS);
         }
     }
@@ -2151,7 +2530,10 @@ public class MainActivity extends Activity {
         final int scale = enhanceScale;
         final long t0 = System.currentTimeMillis();
         setBusy(true);
-        showProgressModal(s("Đang nâng cao " + scale + "×", "Enhancing " + scale + "×"));
+        showingResult = false;
+        styleSegments();
+        refreshPreview();
+        startInlineProgress("Đang nâng cao " + scale + "×", "Enhancing " + scale + "×");
         updateProgress(s("Đang chuẩn bị ảnh…", "Getting the image ready…"), TONE_MUTED);
         runBg(() -> {
             Bitmap bmp = null;
@@ -2265,10 +2647,11 @@ public class MainActivity extends Activity {
     private void onEnhancedResult(Bitmap bmp, EnhanceClient.Result res, long durMs, int scale, int inW, int inH) {
         hideProgressModal();
         setBusy(false);
-        recycleBlurCache();
+        recycleBlurPreviewCache();
         if (resultBitmap != null && resultBitmap != originalBitmap) resultBitmap.recycle();
         resultBitmap = bmp;
         resultIsEnhanced = true;
+        resultIsBlurred = false;
         showingResult = true;
         lastSavedUri = null;
         styleSegments();
@@ -2341,11 +2724,12 @@ public class MainActivity extends Activity {
 
     private Bitmap composeForExport() {
         if (resultBitmap == null) return null;
-        if (resultIsEnhanced || bgMode == BG_TRANSPARENT) return resultBitmap;
+        if (resultIsEnhanced || (!resultIsBlurred && bgMode == BG_TRANSPARENT)) return resultBitmap;
         Bitmap out = Bitmap.createBitmap(resultBitmap.getWidth(), resultBitmap.getHeight(), Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
-        if (bgMode == BG_BLUR) {
-            drawBlurredBackdrop(c, out.getWidth(), out.getHeight());
+        if (resultIsBlurred) {
+            Bitmap src = (originalBitmap != null && !originalBitmap.isRecycled()) ? originalBitmap : resultBitmap;
+            drawBlurredPhoto(c, out.getWidth(), out.getHeight(), src, blurStrength, 0x22000000);
         } else {
             c.drawColor(bgMode);
         }
@@ -2471,10 +2855,113 @@ public class MainActivity extends Activity {
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, resultIsEnhanced
                     ? s("Chia sẻ ảnh đã nâng cao", "Share enhanced image")
-                    : s("Chia sẻ ảnh đã tách nền", "Share cut-out image")));
+                    : (resultIsBlurred
+                    ? s("Chia sẻ ảnh đã làm mờ nền", "Share blurred-background image")
+                    : s("Chia sẻ ảnh đã tách nền", "Share cut-out image"))));
         } catch (Exception e) {
             String msg = s("Không mở được bảng chia sẻ: ", "Could not open the share sheet: ") + e.getMessage();
             setStatus("⚠ " + msg, "⚠ " + msg, TONE_ERROR);
+        }
+    }
+
+    // ------------------------------------------------------------------ scanning animation
+
+    /** Lightweight top-to-bottom scanner drawn over the preview while a job is running. */
+    private static final class ScanOverlayView extends View {
+        private static final long PERIOD_MS = 2200L;
+        private static final int[] GLOW_COLORS = {0x0000E5FF, 0x2238E8FF, 0x775BE3FF};
+        private static final float[] GLOW_STOPS = {0f, 0.55f, 1f};
+        private static final int[] EDGE_COLORS = {0x665BE3FF, 0x0000E5FF};
+
+        private boolean scanning = false;
+        private long startTime = 0L;
+        private final Paint dimPaint = new Paint();
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF band = new RectF();
+
+        ScanOverlayView(Context context) {
+            super(context);
+            setClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            dimPaint.setColor(0x52000000);
+            linePaint.setColor(0xFF7CEBFF);
+        }
+
+        void setScanning(boolean on) {
+            if (scanning == on) return;
+            scanning = on;
+            if (on) {
+                startTime = System.currentTimeMillis();
+                setVisibility(VISIBLE);
+                invalidate();
+            } else {
+                setVisibility(GONE);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            if (!scanning || w <= 0 || h <= 0) return;
+            canvas.drawRect(0, 0, w, h, dimPaint);
+
+            float density = getResources().getDisplayMetrics().density;
+            float bandH = Math.max(48f * density, h * 0.16f);
+            float lineH = Math.max(2.5f * density, 3f);
+            long elapsed = (System.currentTimeMillis() - startTime) % PERIOD_MS;
+            float p = elapsed / (float) PERIOD_MS;
+            float eased = p < 0.5f ? 2f * p * p : 1f - 2f * (1f - p) * (1f - p);
+            float head = -bandH * 0.35f + eased * (h + bandH * 0.7f);
+
+            // soft trailing glow above the leading line
+            float top = Math.max(0f, head - bandH);
+            float bottom = Math.min((float) h, head);
+            if (bottom > top) {
+                band.set(0f, top, w, bottom);
+                glowPaint.setShader(new LinearGradient(0f, top, 0f, bottom,
+                        GLOW_COLORS, GLOW_STOPS, Shader.TileMode.CLAMP));
+                canvas.drawRect(band, glowPaint);
+            }
+
+            // bright leading scan line + faint halo and downward bleed
+            if (head >= 0f && head <= h) {
+                linePaint.setStyle(Paint.Style.STROKE);
+                linePaint.setAlpha(64);
+                linePaint.setStrokeWidth(lineH * 4.5f);
+                canvas.drawLine(0f, head, w, head, linePaint);
+
+                linePaint.setAlpha(255);
+                linePaint.setStrokeWidth(lineH);
+                canvas.drawLine(0f, head, w, head, linePaint);
+
+                float gb = Math.min((float) h, head + bandH * 0.28f);
+                if (gb > head) {
+                    band.set(0f, head, w, gb);
+                    edgePaint.setShader(new LinearGradient(0f, head, 0f, gb,
+                            EDGE_COLORS, null, Shader.TileMode.CLAMP));
+                    canvas.drawRect(band, edgePaint);
+                }
+            }
+
+            // small corner brackets framing the scan
+            float m = 10f * density;
+            float len = 16f * density;
+            linePaint.setAlpha(190);
+            linePaint.setStrokeWidth(Math.max(2f, 2f * density));
+            canvas.drawLine(m, m, m + len, m, linePaint);
+            canvas.drawLine(m, m, m, m + len, linePaint);
+            canvas.drawLine(w - m, m, w - m - len, m, linePaint);
+            canvas.drawLine(w - m, m, w - m, m + len, linePaint);
+            canvas.drawLine(m, h - m, m + len, h - m, linePaint);
+            canvas.drawLine(m, h - m, m, h - m - len, linePaint);
+            canvas.drawLine(w - m, h - m, w - m - len, h - m, linePaint);
+            canvas.drawLine(w - m, h - m, w - m, h - m - len, linePaint);
+
+            if (isAttachedToWindow()) postInvalidateOnAnimation();
         }
     }
 
