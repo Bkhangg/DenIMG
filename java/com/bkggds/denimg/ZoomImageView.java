@@ -107,6 +107,33 @@ public class ZoomImageView extends ImageView {
         configureBaseMatrix();
     }
 
+    /**
+     * Swaps the bitmap while keeping the current zoom and pan. Used for before/after comparison so
+     * toggling Original / Result never jumps back to the unzoomed view. A first image resets as usual.
+     */
+    public void setImageBitmapKeepState(Bitmap bm) {
+        boolean hadImage = hasRealImage() && configured;
+        Matrix keep = new Matrix(suppMatrix);
+        super.setImageBitmap(bm);
+        if (bm == null || !hasRealImage()) {
+            // Don't leave an empty bitmap drawable behind that would swallow taps when no image is shown.
+            super.setImageDrawable(null);
+            resetZoom();
+            configureBaseMatrix();
+            return;
+        }
+        if (hadImage && configured) {
+            suppMatrix.set(keep);
+            clampAndApply();
+        }
+    }
+
+    /** True only when a real, measurable image is shown. */
+    private boolean hasRealImage() {
+        Drawable d = getDrawable();
+        return d != null && d.getIntrinsicWidth() > 0 && d.getIntrinsicHeight() > 0;
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
@@ -117,16 +144,12 @@ public class ZoomImageView extends ImageView {
         Drawable d = getDrawable();
         int vw = getWidth() - getPaddingLeft() - getPaddingRight();
         int vh = getHeight() - getPaddingTop() - getPaddingBottom();
-        if (d == null || vw <= 0 || vh <= 0) {
+        int dw = d == null ? 0 : d.getIntrinsicWidth();
+        int dh = d == null ? 0 : d.getIntrinsicHeight();
+        if (d == null || dw <= 0 || dh <= 0 || vw <= 0 || vh <= 0) {
             configured = false;
             suppMatrix.reset();
             return;
-        }
-        int dw = d.getIntrinsicWidth();
-        int dh = d.getIntrinsicHeight();
-        if (dw <= 0 || dh <= 0) {
-            dw = vw;
-            dh = vh;
         }
         baseRect.set(0, 0, dw, dh);
         float scale = Math.min(vw / (float) dw, vh / (float) dh);
@@ -146,7 +169,7 @@ public class ZoomImageView extends ImageView {
     }
 
     public boolean isZoomed() {
-        return getDrawable() != null && getScale() > 1.01f;
+        return hasRealImage() && getScale() > 1.01f;
     }
 
     public void resetZoom() {
@@ -208,7 +231,7 @@ public class ZoomImageView extends ImageView {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (getDrawable() == null) return false;
+        if (!hasRealImage() || !configured) return false;
         scaleDetector.onTouchEvent(event);
         gestureDetector.onTouchEvent(event);
 

@@ -38,6 +38,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -81,6 +82,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PICK = 1001;
     private static final int REQ_PERM = 1002;
+    private static final int REQ_TREE = 1003;
     private static final int BG_TRANSPARENT = 0;
     private static final int[] BG_COLORS = {
             BG_TRANSPARENT, 0xFFFFFFFF, 0xFF09090B, 0xFF00C853, 0xFFF472B6
@@ -150,6 +152,7 @@ public class MainActivity extends Activity {
     private LinearLayout resultButtons;
     private LinearLayout btnSave;
     private LinearLayout btnShare;
+    private LinearLayout btnEnhanceResult;
     private TextView statusText;
 
     // state
@@ -553,6 +556,16 @@ public class MainActivity extends Activity {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(8));
             }
         });
+        previewFrame.setClickable(true);
+        previewFrame.setFocusable(true);
+        previewFrame.setForeground(ripple(C_RIPPLE_SOFT, gd(0x00000000, 8), 8));
+        previewFrame.setContentDescription(s("Chọn ảnh để thêm vào", "Tap to choose an image"));
+        previewFrame.setOnClickListener(v -> {
+            if (!busy && originalBitmap == null) {
+                pendingRunMode = -1;
+                openPicker();
+            }
+        });
         previewCard.addView(previewFrame, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
 
         previewImage = new ZoomImageView(this);
@@ -578,6 +591,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams phs = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         phs.topMargin = dp(4);
         placeholderBox.addView(phSub, phs);
+        TextView phTap = tv(s("Chạm để chọn ảnh", "Tap to choose an image"), 12.5f, C_FG, true);
+        phTap.setGravity(Gravity.CENTER);
+        phTap.setPadding(dp(16), dp(8), dp(16), dp(8));
+        phTap.setBackground(gdStroke(C_CARD, C_BORDER, 999, 1));
+        LinearLayout.LayoutParams phtap = lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        phtap.topMargin = dp(14);
+        placeholderBox.addView(phTap, phtap);
         previewFrame.addView(placeholderBox, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
@@ -662,7 +682,6 @@ public class MainActivity extends Activity {
         bgRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         bgCaption = tv(bgName(0), 12.5f, C_FG, true);
         bgRow.addView(bgCaption);
-        previewCard.addView(bgRow, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 10, 0, 0));
 
         zoomHint = tv(s("Chạm đúp, chụm 2 ngón hoặc nhấn nút để phóng to ảnh", "Double-tap, pinch or tap the button to zoom the image"), 11.5f, C_SUBTLE, false);
         zoomHint.setGravity(Gravity.CENTER);
@@ -717,6 +736,9 @@ public class MainActivity extends Activity {
 
         modelDesc = tv("", 12.5f, C_MUTED, false);
         modelDesc.setLineSpacing(dp(2), 1f);
+        modelDesc.setMinLines(3);
+        modelDesc.setMaxLines(3);
+        modelDesc.setEllipsize(TextUtils.TruncateAt.END);
         modelCard.addView(modelDesc, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 2, 10, 2, 0));
 
         // upscale level selector for AI enhance mode: 2× / 4× / 6×
@@ -743,7 +765,6 @@ public class MainActivity extends Activity {
         scale6.setOnClickListener(v -> setEnhanceScale(6));
         scaleSeg.addView(scale6, new LinearLayout.LayoutParams(dp(46), dp(30)));
         scaleRow.addView(scaleSeg, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        modelCard.addView(scaleRow, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
 
         // blur strength selector for blur-background mode: light / medium / strong
         blurRow = new LinearLayout(this);
@@ -770,7 +791,21 @@ public class MainActivity extends Activity {
         blurStrong.setOnClickListener(v -> setBlurStrength(2));
         blurSeg.addView(blurStrong, new LinearLayout.LayoutParams(dp(58), dp(30)));
         blurRow.addView(blurSeg, lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        modelCard.addView(blurRow, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
+
+        // Fixed-height options area: export background / blur strength / upscale level.
+        // Keeping it the same height in every mode stops the cards below from jumping when switching.
+        FrameLayout optionsBox = new FrameLayout(this);
+        FrameLayout.LayoutParams optLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_VERTICAL);
+        bgRow.setVisibility(View.VISIBLE);
+        scaleRow.setVisibility(View.GONE);
+        blurRow.setVisibility(View.GONE);
+        optionsBox.addView(bgRow, optLp);
+        optionsBox.addView(scaleRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_VERTICAL));
+        optionsBox.addView(blurRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_VERTICAL));
+        modelCard.addView(optionsBox, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(40), 0, 12, 0, 0));
 
         // ---------- main action buttons ----------
         LinearLayout actionRow = new LinearLayout(this);
@@ -805,6 +840,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p4 = new LinearLayout.LayoutParams(0, dp(44), 1f);
         p4.setMarginStart(dp(10));
         resultButtons.addView(btnShare, p4);
+
+        btnEnhanceResult = makeButton(R.drawable.ic_cpu, s("Nâng cao", "Enhance"), false);
+        btnEnhanceResult.setOnClickListener(v -> startEnhanceResult());
+        LinearLayout.LayoutParams p5 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        p5.setMarginStart(dp(10));
+        resultButtons.addView(btnEnhanceResult, p5);
 
         // ---------- status ----------
         statusText = tv("", 12.5f, C_MUTED, false);
@@ -911,6 +952,14 @@ public class MainActivity extends Activity {
         dContent.addView(makeSelectField(themeCurrentLabel(), this::showThemeDialog),
                 lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(46), 8, 0, 8, 8));
 
+        TextView saveLabel = tv(s("LƯU ẢNH", "SAVING"), 11, C_MUTED, true);
+        saveLabel.setLetterSpacing(0.08f);
+        dContent.addView(saveLabel, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 18, 8, 6));
+        dContent.addView(makeSelectField(saveFolderLabel(), this::showSaveFolderDialog),
+                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(46), 8, 0, 8, 8));
+        dContent.addView(makeSelectField(autoSaveLabel(), this::showAutoSaveDialog),
+                lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(46), 8, 0, 8, 8));
+
         View dDivider2 = new View(this);
         dDivider2.setBackgroundColor(C_BORDER);
         dContent.addView(dDivider2, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, dp(1), 8, 18, 8, 14));
@@ -924,11 +973,8 @@ public class MainActivity extends Activity {
                 12, C_MUTED, false);
         about.setLineSpacing(dp(2), 1f);
         dContent.addView(about, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 8, 0));
-        TextView ver = tv(s("Phiên bản 1.9.0", "Version 1.9.0"), 11.5f, C_SUBTLE, false);
+        TextView ver = tv(s("Phiên bản 1.11.0", "Version 1.11.0"), 11.5f, C_SUBTLE, false);
         dContent.addView(ver, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 12, 8, 0));
-        TextView dCredit = tv("Build with ❤️ by BKggDs", 11.5f, C_SUBTLE, true);
-        dCredit.setGravity(Gravity.CENTER);
-        dContent.addView(dCredit, lpMargins(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 14, 8, 0));
 
         rootView.addView(dl, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1017,6 +1063,114 @@ public class MainActivity extends Activity {
         if ("dark".equals(code)) return s("Tối (dịu mắt)", "Dark (soft)");
         if ("light".equals(code)) return s("Sáng (dịu mắt)", "Light (soft)");
         return s("Theo hệ thống", "System default");
+    }
+
+    // ------------------------------------------------------------------ save location + auto-save
+
+    private boolean hasCustomFolder() {
+        String uri = getSharedPreferences("denimg", MODE_PRIVATE).getString("saveFolderUri", null);
+        return uri != null && !uri.isEmpty();
+    }
+
+    private String customFolderName() {
+        String name = getSharedPreferences("denimg", MODE_PRIVATE).getString("saveFolderName", null);
+        return (name == null || name.isEmpty()) ? s("Thư mục đã chọn", "Chosen folder") : name;
+    }
+
+    private String saveLocationLabel() {
+        return hasCustomFolder() ? customFolderName() : "Downloads/DenIMG";
+    }
+
+    private String saveFolderLabel() {
+        return hasCustomFolder() ? customFolderName()
+                : s("Downloads/DenIMG (mặc định)", "Downloads/DenIMG (default)");
+    }
+
+    private String autoSaveLabel() {
+        boolean on = getSharedPreferences("denimg", MODE_PRIVATE).getBoolean("autoSave", false);
+        return on ? s("Tự động lưu: Bật", "Auto-save: On") : s("Tự động lưu: Tắt", "Auto-save: Off");
+    }
+
+    private void showSaveFolderDialog() {
+        if (busy || (modelDialog != null && modelDialog.isShowing())) return;
+        vi = L.isVi(this);
+        boolean custom = hasCustomFolder();
+        showChoiceDialog(s("Thư mục lưu ảnh", "Save folder"),
+                new String[]{
+                        s("Mặc định – Downloads/DenIMG", "Default – Downloads/DenIMG"),
+                        s("Chọn thư mục khác…", "Choose another folder…")},
+                new String[]{
+                        s("Ảnh lưu trong thư mục Downloads của máy", "Images are saved in the phone's Downloads folder"),
+                        custom ? customFolderName() : s("Mở trình chọn thư mục của Android", "Opens Android's folder picker")},
+                new String[]{"default", "pick"},
+                custom ? "pick" : "default",
+                this::onSaveFolderPicked);
+    }
+
+    private void onSaveFolderPicked(String code) {
+        if ("default".equals(code)) {
+            getSharedPreferences("denimg", MODE_PRIVATE).edit()
+                    .remove("saveFolderUri").remove("saveFolderName").apply();
+            closeDrawerImmediate();
+            buildUi();
+            setStatus("Ảnh sẽ lưu vào Downloads/DenIMG.", "Images will be saved to Downloads/DenIMG.", TONE_SUCCESS);
+            return;
+        }
+        closeDrawerImmediate();
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_TREE);
+        } catch (Exception e) {
+            String msg = s("Không mở được trình chọn thư mục: ", "Could not open the folder picker: ") + e.getMessage();
+            setStatus("⚠ " + msg, "⚠ " + msg, TONE_ERROR);
+        }
+    }
+
+    private void showAutoSaveDialog() {
+        if (busy || (modelDialog != null && modelDialog.isShowing())) return;
+        vi = L.isVi(this);
+        boolean on = getSharedPreferences("denimg", MODE_PRIVATE).getBoolean("autoSave", false);
+        showChoiceDialog(s("Tự động lưu ảnh", "Auto-save images"),
+                new String[]{s("Bật", "On"), s("Tắt", "Off")},
+                new String[]{
+                        s("Tự lưu sau khi tách nền hoặc nâng cao xong", "Save automatically after removing a background or enhancing"),
+                        s("Chỉ lưu khi bạn bấm “Lưu PNG”", "Only save when you tap “Save PNG”")},
+                new String[]{"on", "off"},
+                on ? "on" : "off",
+                code -> {
+                    boolean enable = "on".equals(code);
+                    getSharedPreferences("denimg", MODE_PRIVATE).edit()
+                            .putBoolean("autoSave", enable).apply();
+                    closeDrawerImmediate();
+                    buildUi();
+                    setStatus(enable
+                                    ? "Đã bật tự động lưu vào " + saveLocationLabel() + "."
+                                    : "Đã tắt tự động lưu.",
+                            enable
+                                    ? "Auto-save to " + saveLocationLabel() + " is on."
+                                    : "Auto-save is off.",
+                            TONE_SUCCESS);
+                });
+    }
+
+    private String folderDisplayName(Uri tree) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(tree);
+            int idx = docId.indexOf(':');
+            String path = idx >= 0 ? docId.substring(idx + 1) : docId;
+            if (path.isEmpty()) {
+                String root = idx >= 0 ? docId.substring(0, idx) : docId;
+                return root.isEmpty() ? s("Bộ nhớ máy", "Phone storage") : root;
+            }
+            return path;
+        } catch (Exception e) {
+            String last = tree.getLastPathSegment();
+            return last == null ? s("Thư mục đã chọn", "Chosen folder") : last;
+        }
     }
 
     private interface ChoiceCallback {
@@ -1292,6 +1446,7 @@ public class MainActivity extends Activity {
         styleScaleSegments();
         updateModelLabels();
         updatePrimaryButton();
+        updateButtons();
     }
 
     private void styleScaleSegments() {
@@ -1327,6 +1482,7 @@ public class MainActivity extends Activity {
             styleOneSegment(modeBlur, workMode == MODE_BLUR);
             styleOneSegment(modeEnhance, workMode == MODE_ENHANCE);
         }
+        if (bgRow != null) bgRow.setVisibility(workMode == MODE_REMOVE ? View.VISIBLE : View.GONE);
         if (scaleRow != null) scaleRow.setVisibility(workMode == MODE_ENHANCE ? View.VISIBLE : View.GONE);
         if (blurRow != null) blurRow.setVisibility(workMode == MODE_BLUR ? View.VISIBLE : View.GONE);
         styleScaleSegments();
@@ -1599,6 +1755,7 @@ public class MainActivity extends Activity {
     }
 
     private void selectBg(int idx) {
+        if (busy || workMode != MODE_REMOVE || resultIsEnhanced || resultIsBlurred) return;
         if (idx < 0 || idx >= bgCount()) return;
         bgMode = bgValue(idx);
         if (bgCaption != null) {
@@ -1669,7 +1826,11 @@ public class MainActivity extends Activity {
             Bitmap comp = getBlurPreviewComposite();
             if (comp != null) shown = comp;
         }
-        previewImage.setImageBitmap(shown);
+        previewImage.setImageBitmapKeepState(shown);
+        if (previewFrame != null) {
+            previewFrame.setClickable(base == null);
+            previewFrame.setFocusable(base == null);
+        }
         if (placeholderBox != null) placeholderBox.setVisibility(base == null ? View.VISIBLE : View.GONE);
         if (overlayLabel != null) {
             String ov;
@@ -1847,6 +2008,14 @@ public class MainActivity extends Activity {
         setEnabledLook(btnRemove, !busy);
         setEnabledLook(btnSave, !busy && hasResult);
         setEnabledLook(btnShare, !busy && hasResult);
+        boolean canEnhanceResult = hasResult && !resultIsBlurred && !resultIsEnhanced;
+        if (btnEnhanceResult != null) {
+            btnEnhanceResult.setVisibility(canEnhanceResult ? View.VISIBLE : View.GONE);
+            setEnabledLook(btnEnhanceResult, !busy && canEnhanceResult);
+            if (canEnhanceResult) {
+                setButtonLabel(btnEnhanceResult, s("Nâng cao " + enhanceScale + "×", "Enhance " + enhanceScale + "×"));
+            }
+        }
         setEnabledLook(modelSelect, !busy);
         if (modeRow != null) modeRow.setAlpha(busy ? 0.42f : 1f);
         if (scaleRow != null) scaleRow.setAlpha(busy ? 0.42f : 1f);
@@ -1855,9 +2024,17 @@ public class MainActivity extends Activity {
         if (resultButtons != null) resultButtons.setVisibility(hasResult ? View.VISIBLE : View.GONE);
         if (toggleRow != null) toggleRow.setVisibility(hasResult ? View.VISIBLE : View.GONE);
         if (bgRow != null) {
-            boolean hideBg = resultIsEnhanced || resultIsBlurred || workMode == MODE_BLUR;
-            bgRow.setVisibility(hideBg ? View.GONE : View.VISIBLE);
+            // Always occupies its slot in the options box; dim it when export backgrounds do not apply.
+            boolean bgApplicable = workMode == MODE_REMOVE && !resultIsEnhanced && !resultIsBlurred;
+            bgRow.setAlpha(bgApplicable ? 1f : 0.35f);
+            for (View dot : bgDots) dot.setEnabled(bgApplicable && !busy);
         }
+    }
+
+    private void setButtonLabel(LinearLayout b, String text) {
+        if (b == null || b.getChildCount() < 2) return;
+        View v = b.getChildAt(1);
+        if (v instanceof TextView) ((TextView) v).setText(text);
     }
 
     private void setEnabledLook(View v, boolean enabled) {
@@ -2073,6 +2250,24 @@ public class MainActivity extends Activity {
             } else {
                 pendingRunMode = -1;
             }
+        } else if (requestCode == REQ_TREE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri tree = data.getData();
+                int flags = data.getFlags()
+                        & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                try {
+                    getContentResolver().takePersistableUriPermission(tree, flags);
+                } catch (Exception ignored) {
+                }
+                String name = folderDisplayName(tree);
+                getSharedPreferences("denimg", MODE_PRIVATE).edit()
+                        .putString("saveFolderUri", tree.toString())
+                        .putString("saveFolderName", name)
+                        .apply();
+                vi = L.isVi(this);
+                buildUi();
+                setStatus("Ảnh sẽ lưu vào " + name + ".", "Images will be saved to " + name + ".", TONE_SUCCESS);
+            }
         }
     }
 
@@ -2134,6 +2329,7 @@ public class MainActivity extends Activity {
                     resultIsBlurred = false;
                     showingResult = false;
                     lastSavedUri = null;
+                    if (previewImage != null) previewImage.resetZoom();
                     refreshPreview();
                     updateButtons();
                     int auto = pendingRunMode;
@@ -2408,6 +2604,7 @@ public class MainActivity extends Activity {
                     "Done in " + secs + "s with " + model.name(false) + fbEn + ". Tap “Save PNG” to save the image.",
                     TONE_SUCCESS);
         }
+        maybeAutoSave();
     }
 
     // ------------------------------------------------------------------ blur background (separate mode)
@@ -2582,6 +2779,12 @@ public class MainActivity extends Activity {
     private EnhanceInput buildEnhanceInput() throws IOException {
         Bitmap src = originalBitmap;
         if (src == null) throw new IOException(s("Chưa có ảnh.", "No image loaded."));
+        return buildEnhanceInput(src);
+    }
+
+    /** Builds a compact (max side 600 px) upload from the given bitmap (keeps alpha as PNG). */
+    private EnhanceInput buildEnhanceInput(Bitmap src) throws IOException {
+        if (src == null || src.isRecycled()) throw new IOException(s("Chưa có ảnh.", "No image loaded."));
         int w = src.getWidth(), h = src.getHeight();
         float sc = Math.min(1f, ENHANCE_MAX_SIDE / (float) Math.max(w, h));
         Bitmap b = src;
@@ -2691,19 +2894,141 @@ public class MainActivity extends Activity {
                 "Enhanced " + scale + "×" + howEn + " in " + secs + "s with " + res.modelNameEn + fbEn + detailEn
                         + ". Tap “Save PNG” to save the image.",
                 TONE_SUCCESS);
+        maybeAutoSave();
+    }
+
+    // ------------------------------------------------------------------ enhance the cut-out result
+
+    /** Enhances the current background-removed cut-out, keeping its transparent alpha mask. */
+    private void startEnhanceResult() {
+        if (busy || resultBitmap == null) return;
+        vi = L.isVi(this);
+        final EnhanceClient.Choice choice = selectedEnhance();
+        final int scale = enhanceScale;
+        final Bitmap src = resultBitmap;
+        final long t0 = System.currentTimeMillis();
+        setBusy(true);
+        styleSegments();
+        updateButtons();
+        startInlineProgress("Đang nâng cao " + scale + "×", "Enhancing " + scale + "×");
+        updateProgress(s("Đang chuẩn bị ảnh…", "Getting the image ready…"), TONE_MUTED);
+        runBg(() -> {
+            Bitmap bmp = null;
+            try {
+                EnhanceInput input = buildEnhanceInput(src);
+                EnhanceClient.Result res = EnhanceClient.enhance(choice, scale, input.bytes, input.name, input.mime,
+                        vi, stage -> onEnhanceStageFromWorker(stage, choice, scale));
+                final long dur = System.currentTimeMillis() - t0;
+                try {
+                    bmp = decodeEnhanced(res.bytes);
+                    int tw = input.width * scale, th = input.height * scale;
+                    if (bmp.getWidth() != tw || bmp.getHeight() != th) {
+                        Bitmap scaled = Bitmap.createScaledBitmap(bmp, tw, th, true);
+                        if (scaled != bmp) {
+                            bmp.recycle();
+                            bmp = scaled;
+                        }
+                    }
+                    // The AI returns opaque RGB; re-apply the cut-out's alpha so transparency survives.
+                    Bitmap mask = Bitmap.createScaledBitmap(src, bmp.getWidth(), bmp.getHeight(), true);
+                    Bitmap withAlpha = applyAlphaMask(bmp, mask);
+                    if (mask != src && !mask.isRecycled()) mask.recycle();
+                    if (withAlpha != bmp && !bmp.isRecycled()) bmp.recycle();
+                    bmp = withAlpha;
+                } catch (OutOfMemoryError oom) {
+                    if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                    final String msg = s("Ảnh kết quả quá lớn để hiển thị trên máy. Hãy thử mức phóng to nhỏ hơn hoặc ảnh nhỏ hơn.",
+                            "The result image is too large for this device. Try a smaller upscale level or a smaller image.");
+                    main.post(() -> onError(msg));
+                    return;
+                }
+                final Bitmap out = bmp;
+                main.post(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        if (!out.isRecycled()) out.recycle();
+                        return;
+                    }
+                    onEnhancedCutoutResult(out, res, dur, scale);
+                });
+            } catch (Exception e) {
+                if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                final String msg = (e.getMessage() == null || e.getMessage().trim().isEmpty())
+                        ? s("Có lỗi không xác định. Hãy thử lại.", "An unknown error occurred. Please try again.")
+                        : e.getMessage();
+                main.post(() -> onError(msg));
+            }
+        });
+    }
+
+    /** Copies RGB from rgb and the alpha channel from mask (same size) into a fresh ARGB bitmap. */
+    private Bitmap applyAlphaMask(Bitmap rgb, Bitmap mask) {
+        int w = rgb.getWidth(), h = rgb.getHeight();
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        int[] row = new int[w];
+        int[] mrow = new int[w];
+        for (int y = 0; y < h; y++) {
+            rgb.getPixels(row, 0, w, 0, y, w, 1);
+            mask.getPixels(mrow, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                row[x] = (row[x] & 0x00FFFFFF) | (mrow[x] & 0xFF000000);
+            }
+            out.setPixels(row, 0, w, 0, y, w, 1);
+        }
+        return out;
+    }
+
+    private void onEnhancedCutoutResult(Bitmap bmp, EnhanceClient.Result res, long durMs, int scale) {
+        hideProgressModal();
+        setBusy(false);
+        recycleBlurPreviewCache();
+        if (resultBitmap != null && resultBitmap != originalBitmap) resultBitmap.recycle();
+        resultBitmap = bmp;
+        resultIsEnhanced = true;
+        resultIsBlurred = false;
+        showingResult = true;
+        lastSavedUri = null;
+        styleSegments();
+        refreshPreview();
+        updateButtons();
+
+        String secs = String.format(Locale.US, "%.1f", durMs / 1000.0);
+        if (secs.endsWith(".0")) secs = secs.substring(0, secs.length() - 2);
+        String fbVi = res.usedFallback ? " (đã tự chuyển sang máy chủ dự phòng)" : "";
+        String fbEn = res.usedFallback ? " (switched to a backup server)" : "";
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        setStatus("Đã nâng cao ảnh đã tách nền " + scale + "× (" + w + "×" + h + ") trong " + secs + "s bằng "
+                        + res.modelNameVi + fbVi + ", giữ nguyên nền trong suốt. Chạm “Lưu PNG” để lưu ảnh.",
+                "Enhanced the cut-out " + scale + "× (" + w + "×" + h + ") in " + secs + "s with " + res.modelNameEn
+                        + fbEn + ", keeping the transparent background. Tap “Save PNG” to save the image.",
+                TONE_SUCCESS);
+        maybeAutoSave();
     }
 
     // ------------------------------------------------------------------ save + share
 
     private void requestSave(boolean share) {
         if (busy || resultBitmap == null) return;
-        if (Build.VERSION.SDK_INT < 29
+        if (Build.VERSION.SDK_INT < 29 && !hasCustomFolder()
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             pendingAction = share ? 2 : 1;
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_PERM);
             return;
         }
-        doSave(share);
+        doSave(share, false);
+    }
+
+    /** Saves automatically after a finished remove / enhance job when the setting is on. */
+    private void maybeAutoSave() {
+        if (busy || resultBitmap == null) return;
+        if (!getSharedPreferences("denimg", MODE_PRIVATE).getBoolean("autoSave", false)) return;
+        if (Build.VERSION.SDK_INT < 29 && !hasCustomFolder()
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            setStatus("⚠ Chưa có quyền lưu tệp nên chưa tự động lưu được ảnh. Hãy bấm “Lưu PNG” để cấp quyền.",
+                    "⚠ Storage permission is missing, so the image could not be auto-saved. Tap “Save PNG” to grant it.",
+                    TONE_WARNING);
+            return;
+        }
+        doSave(false, true);
     }
 
     @Override
@@ -2713,11 +3038,11 @@ public class MainActivity extends Activity {
             int action = pendingAction;
             pendingAction = 0;
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                if (action == 1) doSave(false);
-                else if (action == 2) doSave(true);
+                if (action == 1) doSave(false, false);
+                else if (action == 2) doSave(true, false);
             } else {
-                setStatus("⚠ Cần quyền lưu tệp để lưu ảnh vào Thư viện.",
-                        "⚠ Storage permission is needed to save the image to the gallery.", TONE_ERROR);
+                setStatus("⚠ Cần quyền lưu tệp để lưu ảnh vào Downloads.",
+                        "⚠ Storage permission is needed to save the image to Downloads.", TONE_ERROR);
             }
         }
     }
@@ -2737,7 +3062,7 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private void doSave(final boolean share) {
+    private void doSave(final boolean share, final boolean auto) {
         if (busy || resultBitmap == null) return;
         vi = L.isVi(this);
         final Bitmap bmp = composeForExport();
@@ -2745,11 +3070,13 @@ public class MainActivity extends Activity {
         fallbackVi = null;
         fallbackEn = null;
         setBusy(true);
-        showProgressModal(s("Đang lưu ảnh", "Saving image"));
-        updateProgress(share
-                        ? s("Đang lưu ảnh và mở bảng chia sẻ…", "Saving the image and opening the share sheet…")
-                        : s("Đang lưu ảnh vào Thư viện…", "Saving the image to the gallery…"),
-                TONE_MUTED);
+        if (!auto) {
+            showProgressModal(s("Đang lưu ảnh", "Saving image"));
+            updateProgress(share
+                            ? s("Đang lưu ảnh và mở bảng chia sẻ…", "Saving the image and opening the share sheet…")
+                            : s("Đang lưu ảnh vào " + saveLocationLabel() + "…", "Saving the image to " + saveLocationLabel() + "…"),
+                    TONE_MUTED);
+        }
         runBg(() -> {
             try {
                 final Uri uri;
@@ -2758,18 +3085,21 @@ public class MainActivity extends Activity {
                 } finally {
                     if (temporary && !bmp.isRecycled()) bmp.recycle();
                 }
+                final String locVi = saveLocationLabel();
                 main.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     hideProgressModal();
                     setBusy(false);
                     lastSavedUri = uri;
                     if (share) {
-                        setStatus("Đã lưu vào Thư viện: Pictures/DenIMG • Đang mở bảng chia sẻ…",
-                                "Saved to gallery: Pictures/DenIMG • Opening the share sheet…", TONE_SUCCESS);
+                        setStatus("Đã lưu vào " + locVi + " • Đang mở bảng chia sẻ…",
+                                "Saved to " + locVi + " • Opening the share sheet…", TONE_SUCCESS);
                         startShare(uri);
+                    } else if (auto) {
+                        setStatus("Đã tự động lưu vào " + locVi + ".",
+                                "Auto-saved to " + locVi + ".", TONE_SUCCESS);
                     } else {
-                        setStatus("Đã lưu vào Thư viện: Pictures/DenIMG.",
-                                "Saved to gallery: Pictures/DenIMG.", TONE_SUCCESS);
+                        setStatus("Đã lưu vào " + locVi + ".", "Saved to " + locVi + ".", TONE_SUCCESS);
                     }
                 });
             } catch (Exception e) {
@@ -2777,7 +3107,8 @@ public class MainActivity extends Activity {
                         ? s("Không ghi được tệp.", "Could not write the file.") : e.getMessage();
                 main.post(() -> {
                     if (temporary && !bmp.isRecycled()) bmp.recycle();
-                    onError(s("Lưu ảnh thất bại: ", "Saving failed: ") + msg);
+                    onError((auto ? s("Tự động lưu thất bại: ", "Auto-save failed: ")
+                            : s("Lưu ảnh thất bại: ", "Saving failed: ")) + msg);
                 });
             }
         });
@@ -2792,16 +3123,21 @@ public class MainActivity extends Activity {
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         String name = "denimg_" + stamp + ".png";
 
+        String treeStr = getSharedPreferences("denimg", MODE_PRIVATE).getString("saveFolderUri", null);
+        if (treeStr != null && !treeStr.isEmpty()) {
+            return writeToTree(Uri.parse(treeStr), png, name);
+        }
+
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
-            v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-            v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-            v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DenIMG");
-            v.put(MediaStore.Images.Media.IS_PENDING, 1);
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DenIMG");
+            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             Uri uri = getContentResolver().insert(
-                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+                    MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
             if (uri == null) {
-                throw new IOException(s("Không tạo được tệp trong Thư viện.", "Could not create a file in the gallery."));
+                throw new IOException(s("Không tạo được tệp trong Downloads.", "Could not create a file in Downloads."));
             }
             OutputStream os = getContentResolver().openOutputStream(uri);
             if (os == null) {
@@ -2814,11 +3150,11 @@ public class MainActivity extends Activity {
                 os.close();
             }
             ContentValues done = new ContentValues();
-            done.put(MediaStore.Images.Media.IS_PENDING, 0);
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
             getContentResolver().update(uri, done, null, null);
             return uri;
         } else {
-            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "DenIMG");
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DenIMG");
             if (!dir.exists() && !dir.mkdirs()) {
                 throw new IOException(s("Không tạo được thư mục lưu ảnh.", "Could not create the save folder."));
             }
@@ -2844,6 +3180,36 @@ public class MainActivity extends Activity {
                 Thread.currentThread().interrupt();
             }
             return holder[0] != null ? holder[0] : Uri.fromFile(f);
+        }
+    }
+
+    /** Writes the PNG into a user-picked folder (Storage Access Framework tree). */
+    private Uri writeToTree(Uri tree, byte[] png, String name) throws IOException {
+        try {
+            String treeDocId = DocumentsContract.getTreeDocumentId(tree);
+            Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, treeDocId);
+            Uri doc = DocumentsContract.createDocument(getContentResolver(), parent, "image/png", name);
+            if (doc == null) {
+                throw new IOException(s("Không tạo được tệp trong thư mục đã chọn.",
+                        "Could not create a file in the chosen folder."));
+            }
+            OutputStream os = getContentResolver().openOutputStream(doc, "w");
+            if (os == null) {
+                throw new IOException(s("Không mở được tệp để ghi.", "Could not open the file for writing."));
+            }
+            try {
+                os.write(png);
+                os.flush();
+            } finally {
+                os.close();
+            }
+            return doc;
+        } catch (IOException e) {
+            throw new IOException(s("Không ghi được vào thư mục đã chọn. Hãy chọn lại thư mục khác trong Cài đặt.",
+                    "Could not write to the chosen folder. Pick another folder in Settings."), e);
+        } catch (Exception e) {
+            throw new IOException(s("Không ghi được vào thư mục đã chọn. Hãy chọn lại thư mục khác trong Cài đặt.",
+                    "Could not write to the chosen folder. Pick another folder in Settings."), e);
         }
     }
 

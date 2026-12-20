@@ -3,7 +3,7 @@
 **Tách nền, làm mờ nền & nâng cao ảnh bằng AI — nhỏ gọn, miễn phí, không quảng cáo.**
 **Remove backgrounds, blur the background & AI-enhance photos — tiny, free, no ads.**
 
-[![Download APK](https://img.shields.io/badge/⬇_TẢI_APK-v1.8.0-22c55e?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bkhangg/DenIMG/releases/latest/download/DenIMG.apk)
+[![Download APK](https://img.shields.io/badge/⬇_TẢI_APK-v1.11.0-22c55e?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bkhangg/DenIMG/releases/latest/download/DenIMG.apk)
 [![Latest release](https://img.shields.io/github/v/release/Bkhangg/DenIMG?style=for-the-badge&label=Release&color=3b82f6)](https://github.com/Bkhangg/DenIMG/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Bkhangg/DenIMG/total?style=for-the-badge&label=Downloads&color=f472b6)](https://github.com/Bkhangg/DenIMG/releases)
 
@@ -22,13 +22,14 @@
 
 - **Tách nền ảnh** bằng 13 model AI miễn phí trên Hugging Face Spaces (ảnh thật, anime, chân dung, sản phẩm, hoạt hình 3D…), xuất nền trong suốt, trắng, đen, xanh lá (chroma key) hoặc hồng.
 - **Làm mờ nền** — chức năng riêng: giữ chủ thể sắc nét, làm mờ chính ảnh gốc phía sau (hiệu ứng xóa phông) với 3 mức Nhẹ / Vừa / Mạnh.
-- **Nâng cao ảnh AI 2× / 4× / 6×** bằng Real-ESRGAN (x4 v3 và x4 Plus Anime) để làm nét ảnh cũ, ảnh nhỏ, anime…
+- **Nâng cao ảnh AI 2× / 4× / 6×** bằng Real-ESRGAN (x4 v3 và x4 Plus Anime) để làm nét ảnh cũ, ảnh nhỏ, anime… — và **nâng cao ngay ảnh vừa tách nền** (giữ nguyên nền trong suốt) chỉ bằng một nút.
+- **Tùy chọn lưu ảnh**: mặc định vào `Downloads/DenIMG`, có thể chọn thư mục khác trong Cài đặt, và bật **tự động lưu** sau khi tách nền / nâng cao xong.
 
 Không quảng cáo, không theo dõi, không cần đăng ký tài khoản. APK chỉ **~86 KB**, chạy trên **Android 8.0 – 17**, **cả máy 32-bit lẫn 64-bit**.
 
 ## Tải APK
 
-[![Download APK](https://img.shields.io/badge/⬇_TẢI_APK_MỚI_NHẤT-v1.9.0_%E2%80%94_DenIMG.apk-22c55e?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bkhangg/DenIMG/releases/latest/download/DenIMG.apk)
+[![Download APK](https://img.shields.io/badge/⬇_TẢI_APK_MỚI_NHẤT-v1.11.0_%E2%80%94_DenIMG.apk-22c55e?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bkhangg/DenIMG/releases/latest/download/DenIMG.apk)
 
 Hoặc mở trang [**Releases**](https://github.com/Bkhangg/DenIMG/releases) để tải phiên bản bạn muốn.
 
@@ -42,7 +43,7 @@ Hoặc mở trang [**Releases**](https://github.com/Bkhangg/DenIMG/releases) đ�
 ## Tính năng
 
 ### 0. Ba chế độ trên thẻ chính
-- **Tách nền** / **Làm mờ nền** / **Nâng cao AI** — chọn bằng thanh 3 mục ngay trên màn hình chính, mỗi chế độ có cài đặt riêng (model tách nền, mức phóng to hoặc độ mạnh làm mờ).
+- **Tách nền** / **Làm mờ nền** / **Nâng cao AI** — chọn bằng thanh 3 mục ngay trên màn hình chính, mỗi chế độ có cài đặt riêng (model tách nền, mức phóng to hoặc độ mạnh làm mờ). Hàng tùy chọn có chiều cao cố định nên khi chuyển chế độ, các thẻ và nút bên dưới **không bị nhảy/đẩy xuống**.
 - Khi chạy tách nền, làm mờ nền hoặc nâng cao: khung xem trước có **hiệu ứng quét sáng từ trên xuống** kèm dòng trạng thái nổi (công việc • giai đoạn • số giây) — không che màn hình bằng hộp thoại.
 
 ### 1. Tách nền bằng AI
@@ -54,7 +55,8 @@ Hoặc mở trang [**Releases**](https://github.com/Bkhangg/DenIMG/releases) đ�
   - **Ảnh thật – InSPyReNet (GPU)**.
   - **Nhanh – ISNet General**, **Nhẹ – U2Net**, **Người – U2Net Human Seg**, **Siêu nhẹ – Silueta**.
 - Tự động thử máy chủ dự phòng nếu Space chính bận, báo lỗi rõ ràng bằng tiếng Việt / English.
-- So sánh **Ảnh gốc / Kết quả** ngay trên khung xem trước.
+- So sánh **Ảnh gốc / Kết quả** ngay trên khung xem trước; khi đã phóng to, chuyển qua lại giữa ảnh gốc và kết quả (hoặc đổi nền xuất) vẫn giữ nguyên vùng đang xem.
+- Chưa có ảnh? Chạm thẳng vào khung xem trước (hoặc nút "Chạm để chọn ảnh") để mở trình chọn ảnh.
 
 ### 2. Nền xuất (khi tách nền)
 5 lựa chọn chỉ bằng một chạm:
@@ -75,16 +77,18 @@ Hoặc mở trang [**Releases**](https://github.com/Bkhangg/DenIMG/releases) đ�
 - Ảnh lớn hơn 600 px được thu gọn còn tối đa 600 px trước khi AI phóng to để xử lý nhanh; kết quả tối đa **3600 px** cạnh dài.
 - Mức **6×** = AI phóng to 4× rồi nội suy 1,5× trong ứng dụng (6× = 4× × 1,5).
 - Hiển thị tiến trình theo giai đoạn ngay trên khung ảnh (chuẩn bị ảnh → tải lên → AI xử lý → tải kết quả), báo thời gian và kích thước ảnh trước/sau.
+- **Nâng cao ngay sau khi tách nền**: khi đã có kết quả tách nền, nút **“Nâng cao 4×”** (theo mức phóng to đang chọn) xuất hiện cạnh “Lưu PNG” / “Chia sẻ” — bấm là AI nâng cao chính ảnh đã tách nền và **giữ nguyên vùng trong suốt** (alpha).
 
 ### 5. Xem, lưu & chia sẻ
 - Khung xem trước có checkerboard trung tính, luôn đọc rõ chữ gợi ý dù chọn nền gì.
 - **Chạm đúp**, **chụm 2 ngón** hoặc nút kính lúp để phóng to; nút căn vừa để về mặc định.
-- **Lưu PNG** vào `Pictures/DenIMG/denimg_YYYYMMDD_HHMMSS.png`.
+- **Lưu PNG** vào `Downloads/DenIMG/denimg_YYYYMMDD_HHMMSS.png` (mặc định), hoặc **thư mục tự chọn** trong Cài đặt (qua trình chọn thư mục của Android).
 - **Chia sẻ** ảnh qua bất kỳ ứng dụng nào trên máy.
+- **Tự động lưu**: bật trong Cài đặt để ảnh tự lưu vào thư mục đã chọn ngay sau khi tách nền, nâng cao hoặc nâng cao ảnh đã tách nền xong; tắt (mặc định) thì chỉ lưu khi bấm “Lưu PNG”.
 - Thông báo trạng thái rõ ràng (thành công / cảnh báo / lỗi) bằng tiếng Việt hoặc English.
 
 ### 6. Giao diện & ngôn ngữ
-- Ngăn **Cài đặt**: **Ngôn ngữ** và **Giao diện** được thiết kế dạng **ô chọn (select)** dễ chạm — bấm vào mở bảng chọn có dấu tích.
+- Ngăn **Cài đặt**: **Ngôn ngữ**, **Giao diện** và mục **LƯU ẢNH** (thư mục lưu mặc định `Downloads/DenIMG` / chọn thư mục khác, bật–tắt tự động lưu) đều dạng **ô chọn (select)** dễ chạm — bấm vào mở bảng chọn có dấu tích.
 - Giao diện **Tối dịu mắt / Sáng dịu mắt / Theo hệ thống**; ngôn ngữ **Tiếng Việt / English / Theo hệ thống**.
 - Dòng **"Build with ❤️ by BKggDs"** căn giữa dưới màn hình chính.
 - Icon nét mảnh rõ ràng, nút lớn dễ chạm, không có màn hình rườm rà.
@@ -93,7 +97,7 @@ Hoặc mở trang [**Releases**](https://github.com/Bkhangg/DenIMG/releases) đ�
 
 - Không quảng cáo, không analytics, không thu thập dữ liệu.
 - Ảnh chỉ được gửi tới các **Hugging Face Spaces công khai** để xử lý và trả kết quả; ứng dụng không có máy chủ riêng.
-- Kết quả được lưu hoàn toàn trên máy bạn (`Pictures/DenIMG`).
+- Kết quả được lưu hoàn toàn trên máy bạn (`Downloads/DenIMG` hoặc thư mục bạn chọn trong Cài đặt).
 
 ## Lưu ý khi dùng
 
@@ -150,6 +154,18 @@ DenIMG/
 
 ## Nhật ký thay đổi
 
+### v1.11.0 — 20/12/2026
+- **Bố cục ổn định khi chuyển chức năng**: gộp hàng nền xuất / mức phóng to / độ mạnh làm mờ vào cùng một ô tùy chọn cố định chiều cao (mô tả model luôn 3 dòng), nên khi chuyển **Tách nền ↔ Làm mờ nền ↔ Nâng cao AI** các nút và trạng thái bên dưới không bị đẩy lên/xuống; hàng nền xuất mờ đi khi không áp dụng.
+- **Nâng cao ngay ảnh đã tách nền**: thêm nút **“Nâng cao 4×”** (theo mức 2×/4×/6× đang chọn) ở hàng nút kết quả sau khi tách nền — AI nâng cao chính ảnh đã tách và giữ nguyên nền trong suốt (alpha).
+- **Thư mục lưu ảnh**: mặc định chuyển sang `Downloads/DenIMG`; vào **Cài đặt → LƯU ẢNH** để chọn thư mục khác bằng trình chọn thư mục của Android, hoặc quay lại mặc định.
+- **Tự động lưu**: tùy chọn **Bật / Tắt** trong Cài đặt — khi bật, ảnh tự lưu vào thư mục đã chọn sau khi tách nền, làm mờ nền, nâng cao hoặc nâng cao ảnh đã tách nền xong (kèm dòng trạng thái “Đã tự động lưu vào …”).
+- Giữ lại các thay đổi 1.10.0: so sánh trước/sau giữ nguyên zoom, chạm khung xem trước để chọn ảnh, gỡ dòng ghi công trùng trong ngăn Cài đặt.
+
+### v1.10.0 — 20/12/2026
+- **So sánh trước/sau không bị nhảy**: khi đã zoom, chuyển Ảnh gốc ↔ Kết quả, đổi nền xuất hoặc khi kết quả mới hiện ra vẫn giữ nguyên mức zoom và vị trí đang xem; chọn ảnh mới mới đưa về vừa khung.
+- **Chạm khung xem trước để thêm ảnh**: khi chưa có ảnh, chạm vào vùng hiển thị ảnh (có gợi ý "Chạm để chọn ảnh") để mở trình chọn ảnh.
+- Bỏ dòng **"Build with ❤️ by BKggDs"** trùng lặp trong ngăn Cài đặt (vẫn giữ dòng ghi công căn giữa ở cuối màn hình chính); cập nhật phiên bản trong ngăn Cài đặt thành 1.10.0.
+
 ### v1.9.0 — 19/12/2026
 - **Hiệu ứng quét (scanning) từ trên xuống** trên khung xem trước khi tách nền, làm mờ nền hoặc nâng cao AI, kèm dòng trạng thái nổi gọn (công việc • giai đoạn • số giây) thay cho hộp thoại chặn.
 - **Làm mờ nền trở thành chức năng riêng** (thanh 3 chế độ: Tách nền / Làm mờ nền / Nâng cao AI) với 3 mức Nhẹ / Vừa / Mạnh; hàng nền xuất khi tách nền gọn còn 5 lựa chọn.
@@ -172,17 +188,21 @@ DenIMG/
 
 **DenIMG** is a tiny, ad-free Android app with three modes — **remove background** (13 free AI models, export transparent / white / black / green-screen / pink), **blur background** (its own mode, with light / medium / strong blur behind the sharp subject), and **AI enhance 2× / 4× / 6×** with Real-ESRGAN (x4 v3 and x4 Plus Anime).
 
-[![Download APK](https://img.shields.io/badge/⬇_DOWNLOAD_APK-v1.9.0-22c55e?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bkhangg/DenIMG/releases/latest/download/DenIMG.apk)
+[![Download APK](https://img.shields.io/badge/⬇_DOWNLOAD_APK-v1.11.0-22c55e?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bkhangg/DenIMG/releases/latest/download/DenIMG.apk)
 
 ### Highlights
-- **Three modes** on the main card: Remove bg / Blur bg / Enhance, each with its own settings.
+- **Three modes** on the main card: Remove bg / Blur bg / Enhance, each with its own settings. The options area has a fixed height (model description always 3 lines), so switching modes never shifts the buttons/status below; the export-background row dims when it doesn't apply.
 - **Scanning animation**: a light sweep runs top-to-bottom over the preview while removing, blurring or enhancing, with a compact progress pill (job • stage • seconds) and no blocking dialog.
 - **13 background-removal models**: BiRefNet V2, BRIA RMBG 1.4, ISNet Anime (rembg & SkyTNT), BiRefNet (general / portrait / DIS / lite), InSPyReNet, ISNet General, U2Net, U2Net Human Seg, Silueta.
 - **5 export backgrounds** for remove-bg cut-outs: transparent, white, black, green (chroma key) and pink.
 - **Blur background** as a separate feature: the AI cuts out the subject, then the app composites it over a softly blurred, slightly dimmed copy of the original photo. Pick Light / Medium / Strong (remembered).
 - **AI enhance 2× / 4× / 6×**: RealESRGAN x4 v3 (real photos) and RealESRGAN x4 Plus Anime (anime/illustrations). Photos above 600 px are shrunk to 600 px for speed; results go up to 3600 px. 6× = AI 4× + local 1.5× interpolation.
-- **Settings** has language and appearance as easy-to-tap select fields that open a check-marked picker; centered **“Build with ❤️ by BKggDs”** credit at the bottom of the main screen.
-- Save PNG to `Pictures/DenIMG/denimg_YYYYMMDD_HHMMSS.png`, share, compare original/result, pinch/double-tap zoom.
+- **Settings** has language, appearance and a **SAVING** section (save folder, auto-save) as easy-to-tap select fields that open a check-marked picker; centered **“Build with ❤️ by BKggDs”** credit at the bottom of the main screen only.
+- **Enhance right after background removal**: once a cut-out result is ready, an **“Enhance 4×”** button (matching the chosen 2×/4×/6× level) appears beside Save PNG / Share and upscales the cut-out while keeping its transparent alpha.
+- **Save folder & auto-save**: images default to `Downloads/DenIMG`; pick another folder via Android's folder picker in Settings, and toggle **Auto-save** on to save automatically after removing a background, blurring, enhancing, or enhancing a cut-out.
+- **Zoom-preserving before/after comparison**: when zoomed in, toggling Original / Result, changing export background, or getting a new result keeps the same zoom and pan; picking a new image resets to fit.
+- **Tap the empty preview** (with the “Tap to choose an image” hint) to open the image picker when no image is loaded.
+- Save PNG to `Downloads/DenIMG/denimg_YYYYMMDD_HHMMSS.png` (or your chosen folder), share, compare original/result, pinch/double-tap zoom.
 - Vietnamese / English and dark / light / system theme.
 - **Android 8.0+ (API 26)**, works on **32-bit and 64-bit** devices, APK ~86 KB, 100 % plain Java + Android framework (no AndroidX, no Kotlin, no Gradle, no native libs), no ads, no tracking.
 - Requires Internet: processing runs on free public Hugging Face Spaces (may be busy or out of free GPU quota; the app falls back to backup Spaces/models when available).
